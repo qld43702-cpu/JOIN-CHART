@@ -1,0 +1,28 @@
+name: 추적 관찰 자료 쌓기
+
+# 관리자 화면 "추적 리포트"용. 결과는 Firestore 에만 쌓고 저장소에는 아무것도 남기지 않는다.
+on:
+  schedule:
+    # 한국시간 매일 오후 4시 30분 (UTC 07:30), 평일 — daily.yml 과 같은 시각
+    - cron: '30 7 * * 1-5'
+  workflow_dispatch:   # 수동 실행 버튼
+
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 코드 가져오기
+        uses: actions/checkout@v4
+
+      - name: 파이썬 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 라이브러리 설치
+        run: pip install -q firebase-admin
+
+      - name: 추적 관찰 자료 쌓기
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: python track.py
