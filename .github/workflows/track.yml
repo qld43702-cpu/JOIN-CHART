@@ -6,6 +6,11 @@ on:
     # 한국시간 매일 오후 4시 30분 (UTC 07:30), 평일 — daily.yml 과 같은 시각
     - cron: '30 7 * * 1-5'
   workflow_dispatch:   # 수동 실행 버튼
+    inputs:
+      redo:
+        description: '마지막 처리일을 다시 계산 (그날 뽑힌 건이 모두 대기일 때만)'
+        type: boolean
+        default: false
 
 jobs:
   track:
@@ -25,4 +30,4 @@ jobs:
       - name: 추적 관찰 자료 쌓기
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
-        run: python track.py
+        run: python track.py ${{ inputs.redo && '--redo' || '' }}

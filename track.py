@@ -4,6 +4,7 @@ JOIN-CHART 추적 관찰 — 매일 한 번(평일 장 마감 뒤) GitHub Action
 
   python track.py                 Firestore 에 쌓는다 (환경변수 FIREBASE_SERVICE_ACCOUNT_JSON)
   python track.py --dry 파일.json  Firestore 대신 파일에 쌓는다 (시험용)
+  python track.py --redo          마지막 처리일을 다시 계산한다 (그날 뽑힌 건이 모두 "대기"일 때만)
 
 하는 일
   1) 새 목록: 코스피·코스닥 시가총액 상위 50개씩 100종목 중, 그날 종가가 장기(일봉) 위험선 ±5% 안인 종목.
@@ -112,6 +113,7 @@ class FireStore:
         self.db = firestore.client()
     def all(self, coll): return {s.id: s.to_dict() for s in self.db.collection(coll).stream()}
     def put(self, coll, key, doc): self.db.collection(coll).document(key).set(doc)
+    def delete(self, coll, key): self.db.collection(coll).document(key).delete()
     def close(self): pass
 
 
@@ -121,6 +123,7 @@ class FileStore:
         self.data = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
     def all(self, coll): return json.loads(json.dumps(self.data.get(coll, {})))
     def put(self, coll, key, doc): self.data.setdefault(coll, {})[key] = doc
+    def delete(self, coll, key): self.data.get(coll, {}).pop(key, None)
     def close(self): json.dump(self.data, open(self.path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
 
@@ -261,6 +264,15 @@ def main():
     picks = store.all("track_picks"); days = store.all("track_days"); meta = store.all("track_meta").get("state") or {}
     last = meta.get("lastDate") or ""
 
+    # --redo: 마지막 처리일을 다시 계산한다. 그날 뽑힌 건이 모두 "대기"(매수 전)일 때만.
+    if "--redo" in a and last:
+        mine = [p for p in picks.values() if p['pickDate'] == last]
+        if any(p.get('status') != ST_WAIT for p in mine): raise SystemExit("다시 계산 불가: 마지막 처리일에 뽑힌 건 가운데 이미 매수된 건이 있음")
+        for p in mine: store.delete("track_picks", p['id']); picks.pop(p['id'])
+        store.delete("track_days", last); days.pop(last, None)
+        print(f"{last} 를 다시 계산: 그날 뽑힌 {len(mine)}건을 지움", flush=True)
+        last = max([d for d in days if d < last], default="")
+
     idx = {'kospi': yfetch("^KS11", "2y", "1d"), 'kosdaq': yfetch("^KQ11", "2y", "1d")}
     if not idx['kospi']: raise SystemExit("코스피 지수를 받지 못함")
     cal = [b['d'] for b in idx['kospi']]
@@ -289,12 +301,23 @@ def main():
     def job(kv):
         code, mk = kv
         return code, yfetch(code + suffix(mk), "2y", "1d"), (yfetch(code + suffix(mk), "2y", "60m") if code in need60 else None)
-    with ThreadPoolExecutor(max_workers=6) as ex:
+    with ThreadPoolExecutor(max_workers=4) as ex:
         for code, d1, m60 in ex.map(job, list(need.items())):
             D1[code] = d1; M60[code] = m60
+    # 못 받은 것은 잠깐 쉬었다가 하나씩 다시 받는다
+    for rnd in range(3):
+        again = [c for c in need if not D1.get(c) or (c in need60 and not M60.get(c))]
+        if not again: break
+        time.sleep(5 * (rnd + 1))
+        for c in again:
+            t = c + suffix(need[c])
+            if not D1.get(c): D1[c] = yfetch(t, "2y", "1d")
+            if c in need60 and not M60.get(c): M60[c] = yfetch(t, "2y", "60m")
     miss = [c for c in need if not D1.get(c)]
-    print(f"시세 받은 종목 {len(need) - len(miss)} / {len(need)}" + (f" (못 받음: {', '.join(miss)})" if miss else ""), flush=True)
-    if todo and len(miss) > len(need) * 0.2: raise SystemExit("시세를 못 받은 종목이 많아 중단")
+    # 일봉은 충분한데 60분봉만 못 받으면 위험선 출처가 달라지므로, 그대로 쌓지 않고 멈춘다 (종목명은 로그에 찍지 않는다 — 공개 저장소)
+    miss60 = [c for c in need60 if D1.get(c) and len(D1[c]) >= 60 and not M60.get(c)]
+    print(f"시세 받은 종목: 일봉 {len(need) - len(miss)} / {len(need)}, 60분봉 {len(need60) - len(miss60)} / {len(need60)}", flush=True)
+    if todo and (miss60 or len(miss) > len(need) * 0.2): raise SystemExit("시세를 다 받지 못해 중단 (아무것도 저장하지 않음)")
 
     changed_p = set(); changed_d = set()
 
