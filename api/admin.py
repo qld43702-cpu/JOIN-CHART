@@ -1,6 +1,7 @@
 # ============================================================
 #  회원 관리 — 관리자(users/{uid}.role == "admin") 전용
 #  GET  /api/admin                       → 가입자 목록
+#  GET  /api/admin?view=track            → 추적 리포트 자료 (track.py 가 Firestore 에 쌓은 것)
 #  POST /api/admin {uid, action}          action: approve(승인 30일) / extend(연장 +30일) / suspend(정지) / unsuspend(해제)
 #  POST /api/admin {uid, action:'memo', memo}        회원 메모 저장 (입금자명 등)
 #  POST /api/admin {uid, action:'setexp', date}      만료일 직접 지정 (YYYY-MM-DD, 한국 날짜의 그날 끝까지)
@@ -9,6 +10,7 @@
 import os, sys, re, datetime as _dt
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from http.server import BaseHTTPRequestHandler
+from urllib.parse import urlparse, parse_qs
 from firebase_admin import firestore
 import _auth
 
@@ -40,10 +42,23 @@ def _log_rows(u):
     for r in out: r.pop('_at')
     return out[:LOG_SHOW]
 
+def _track():
+    """추적 리포트 (track.py 가 쌓은 자료를 읽기만 한다). 건마다 날짜별 봉(days)·공방선(xpoints)은 빼고 보낸다."""
+    db=_auth.db()
+    m=db.collection('track_meta').document('state').get()
+    meta=m.to_dict() if m.exists else {}
+    picks=[]
+    for s in db.collection('track_picks').stream():
+        p=s.to_dict(); p.pop('days',None); p.pop('xpoints',None); picks.append(p)
+    weekly=[s.to_dict() for s in db.collection('track_weekly').stream()]
+    weekly.sort(key=lambda w:str(w.get('week') or ''),reverse=True)   # 최근 주부터
+    return {'updatedAt':meta.get('updatedAt') or '','lastDate':meta.get('lastDate') or '','picks':picks,'weekly':weekly}
+
 class handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             if not is_admin(self.headers): return _auth.send_json(self,403,{'error':'forbidden'})
+            if (parse_qs(urlparse(self.path).query).get('view') or [''])[0]=='track': return _auth.send_json(self,200,_track())
             rows=[]; n=_auth.now(); today=n.astimezone(_auth._KST).date()
             for s in _auth.db().collection('users').stream():
                 u=s.to_dict(); exp=u.get('expiresAt')

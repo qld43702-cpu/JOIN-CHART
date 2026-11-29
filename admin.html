@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1795787746 -->
+<!-- BUILD:1795995658 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -139,11 +139,20 @@ th.c-memo,td.c-memo{width:100%}
 .draw-tabs{display:flex;gap:6px;margin-left:8px}
 .dtab{padding:4px 10px;border-radius:6px;border:1px solid rgba(255,255,255,.2);background:transparent;color:#a8bdd6;font-size:11px;font-weight:700;cursor:pointer}
 .dtab.on{background:#ed7d31;color:#fff;border-color:#ed7d31}
+/* 추적 리포트 (표·버튼은 위의 것을 그대로 쓴다. 걸러 보기 버튼 .trf 는 .mf 와 같은 모양) */
+.tr-wrap{overflow-x:auto}
+.tr-name{color:#185fa5;text-decoration:underline;cursor:pointer}
+.trf{min-height:40px;padding:0 16px;border-radius:20px;border:1px solid #d5dce4;background:#fff;color:#2f4257;font-size:15px;font-weight:600;cursor:pointer}
+.trf.on{background:#1b3a5c;border-color:#1b3a5c;color:#fff}
+.tr-sub{font-size:16px;font-weight:700;color:#1b3a5c;margin:18px 0 10px;display:flex;align-items:center;justify-content:space-between}
+.tr-note{color:#56687c;font-size:14px;margin-top:12px}
+tr[data-wk]{cursor:pointer}
+tr[data-wk]:hover td{background:#f7f9fc}
 </style>
 </head>
 <body>
-<script src="/i18n.js?v=1795787746"></script>
-<script src="/auth.js?v=1795787746" data-mode="admin"></script>
+<script src="/i18n.js?v=1795995658"></script>
+<script src="/auth.js?v=1795995658" data-mode="admin"></script>
 <div class="admin-wrap">
   <div class="sidebar">
     <div class="sb-logo">
@@ -154,6 +163,7 @@ th.c-memo,td.c-memo{width:100%}
       <div class="sb-item on" onclick="showPage('dashboard',this)">📊 대시보드</div>
       <div class="sb-item" onclick="showPage('members',this)">👥 회원 관리</div>
       <div class="sb-item" onclick="showPage('drawing',this)">✏️ 작도 도구</div>
+      <div class="sb-item" onclick="showPage('track',this)">📋 추적 리포트</div>
     </div>
   </div>
 
@@ -201,6 +211,9 @@ th.c-memo,td.c-memo{width:100%}
         <button class="btn btn-o mmore" id="mmore" style="display:none">더 보기</button>
       </div>
     </div>
+
+    <!-- 추적 리포트 (보여 주기만 한다) -->
+    <div class="page" id="page-track"><div id="trBody"></div></div>
 
     <!-- 작도 도구 (방송용) -->
     <div class="page drawing-page" id="page-drawing">
@@ -254,9 +267,10 @@ function showPage(id, el) {
   document.getElementById('page-'+id).classList.add('on');
   el.classList.add('on');
   if(window.fitTables) fitTables();   // 방금 보이게 된 표를 화면 너비에 맞춤
-  var titles={dashboard:'대시보드',members:'회원 관리',drawing:'작도 도구'};
+  var titles={dashboard:'대시보드',members:'회원 관리',drawing:'작도 도구',track:'추적 리포트'};
   document.getElementById('page-title').textContent=titles[id]||id;
   if(id==='drawing') setTimeout(initCanvas,100);
+  if(id==='track') loadTrack();
 }
 
 // ===== 회원 관리 (서버 /api/admin — 관리자 토큰 검증, 프론트에서 Firestore 직접 쓰지 않음) =====
@@ -487,6 +501,125 @@ document.getElementById('msearch').addEventListener('input',function(){
 document.getElementById('msort').addEventListener('change',function(){ M_SORT=this.value; M_SHOW=M_PAGE; paintMembers(); });
 document.getElementById('mmore').onclick=function(){ M_SHOW+=M_PAGE; paintMembers(); };
 window.jcAdminReady=loadMembers;
+
+// ===== 추적 리포트 (서버 /api/admin?view=track — 관리자 토큰 검증. track.py 가 쌓은 자료를 보여 주기만 한다) =====
+var TR=null, TR_SORT='hi', TR_BAND={on:'all',end:'all'}, TR_WK=null, TR_TBL={};
+var TR_NONE='기록이 없습니다';
+function trDay(d){ d=String(d||''); return d.length===8?d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6):d; }
+function trYes(on,d){ return on?('○'+(d?' ('+trDay(d).slice(5)+')':'')):'×'; }
+function trNth(p){ return p.status==='대기'?'대기':(p.dayNo+'일째'); }
+function trBrk(p){ return '장중 '+trYes(p.brkLow,p.brkLowDate)+' · 종가 '+trYes(p.brkClose,p.brkCloseDate); }
+function trHit(p){ return trYes(p.hit,p.hitDate); }
+// 열: [머리글, 값(항목 이름 또는 함수), 모양]  모양 = name 종목명(누르면 차트) / n 가격 / p % / i 개수 / d 날짜 / t 글
+var TR_NEW=[['종목명','name','name'],['현재가','pickClose','n'],['위험선','risk','n'],['위험선 대비 %','riskDist','p'],['거리 구분','distBand','t'],['출처','riskSrc','t'],['목표가','upTarget','n']];
+var TR_ON=[['종목명','name','name'],['뽑은 날','pickDate','d'],['매수가','buyPrice','n'],['위험선','risk','n'],['위험선 대비 %','riskDist','p'],['거리 구분','distBand','t'],['목표가','upTarget','n'],['상태','state','t'],
+  ['며칠째',trNth,'t'],['현재 수익률','ret','p'],['최대 상승폭','maxUp','p'],['최대 하락폭','maxDn','p'],['위험선 이탈 여부',trBrk,'t'],['목표 도달 여부',trHit,'t']];
+var TR_END=TR_ON.map(function(c){ return c[0]==='현재 수익률'?['최종 수익률','finalRet','p']:c; });
+var TR_WKC=[['묶음','g','t'],['건수','n','i'],['평균','retMean','p'],['중앙값','retMedian','p'],['수익 난 건수','wins','i'],['코스피 지수 수익률','kospi','p'],['코스닥 지수 수익률','kosdaq','p'],['초과 수익률','excess','p'],
+  ['최대 상승폭 평균','maxUpMean','p'],['최대 상승폭 중앙값','maxUpMedian','p'],['최대 하락폭 평균','maxDnMean','p'],['최대 하락폭 중앙값','maxDnMedian','p'],
+  ['위험선 이탈 건수 (장중 저가 기준)','brkLow','i'],['위험선 이탈 건수 (종가 기준)','brkClose','i'],['목표가 도달 건수','hit','i']];
+var TR_GROUPS=[['전체','전체'],['2% 이내','2% 이내'],['2~5%','2~5%'],['상방','상방'],['하방','하방'],['범위내','출처 범위내'],['60분','출처 60분'],['비교군','비교군']];
+function trVal(c,r){ return (typeof c[1]==='function')?c[1](r):r[c[1]]; }
+function trCell(c,r){
+  var v=trVal(c,r), f=c[2];
+  if(f==='name') return '<span class="tr-name" data-code="'+esc(r.code)+'" data-name="'+esc(r.name)+'">'+esc(r.name)+'</span>';
+  if(v==null||v==='') return '—';
+  if(f==='n') return Number(v).toLocaleString('ko-KR',{maximumFractionDigits:0});
+  if(f==='p') return (v>0?'+':'')+Number(v).toFixed(2);
+  if(f==='d') return esc(trDay(v));
+  return esc(v);
+}
+// 표 하나: 머리 줄(제목 + CSV 내려받기) + 표. 내려받기는 지금 화면에 걸러 본 줄 그대로.
+function trTable(id,title,cols,rows,sub){
+  TR_TBL[id]={cols:cols,rows:rows};
+  var h='<div class="'+(sub?'tr-sub':'card-title')+'"><span>'+title+'</span><button class="btn btn-o" data-trcsv="'+id+'">CSV 내려받기</button></div>';
+  return h+trBody(cols,rows);
+}
+function trBody(cols,rows){
+  if(!rows.length) return '<div class="mempty">'+TR_NONE+'</div>';
+  return '<div class="tr-wrap"><table><thead><tr>'+cols.map(function(c){return '<th>'+c[0]+'</th>';}).join('')+'</tr></thead><tbody>'
+    +rows.map(function(r){ return '<tr>'+cols.map(function(c){return '<td>'+trCell(c,r)+'</td>';}).join('')+'</tr>'; }).join('')+'</tbody></table></div>';
+}
+function trBandBar(key){
+  return '<div class="mfilter">'+[['all','전체'],['2% 이내','2% 이내'],['2~5%','2~5%']].map(function(b){
+    return '<button class="trf'+(TR_BAND[key]===b[0]?' on':'')+'" data-trband="'+key+'" data-v="'+b[0]+'">'+b[1]+'</button>';
+  }).join('')+'</div>';
+}
+function trByBand(list,key){ var b=TR_BAND[key]; return b==='all'?list:list.filter(function(p){return p.distBand===b;}); }
+function trGroupRows(g){ g=g||{}; return TR_GROUPS.map(function(k){ var r={}, s=g[k[0]]||{}; for(var x in s) r[x]=s[x]; r.g=k[1]; return r; }); }
+async function loadTrack(){
+  var r; try{ r=await jcApi('/api/admin?view=track'); }catch(e){ r=null; }
+  TR=(r&&r.picks)?r:null; paintTrack();
+}
+function paintTrack(){
+  var box=document.getElementById('trBody'); TR_TBL={};
+  if(!TR){ box.innerHTML='<div class="card"><div class="mempty">'+TR_NONE+'</div></div>'; return; }
+  var P=TR.picks||[];
+  var today=P.filter(function(p){return p.pickDate===TR.lastDate;}).sort(function(a,b){return Math.abs(a.riskDist)-Math.abs(b.riskDist);});
+  var on=trByBand(P.filter(function(p){return p.status!=='종료';}),'on');
+  var end=trByBand(P.filter(function(p){return p.status==='종료';}),'end');
+  on.sort(function(a,b){
+    if(TR_SORT==='pick') return String(b.pickDate).localeCompare(String(a.pickDate));
+    var x=a.ret, y=b.ret;                                  // 수익률이 아직 없는 건(대기)은 맨 뒤
+    if(x==null&&y==null) return 0; if(x==null) return 1; if(y==null) return -1;
+    return TR_SORT==='lo'?(x-y):(y-x);
+  });
+  end.sort(function(a,b){ return String(b.endDate).localeCompare(String(a.endDate)); });   // 최근 것부터
+  var h='<div class="card"><div class="card-title" style="margin-bottom:0">마지막 갱신 '+esc(TR.updatedAt||'—')+'</div></div>';
+  h+='<div class="card"><div class="card-title">오늘 새로 뽑힌 종목</div>'
+    +trTable('newUp','상방',TR_NEW,today.filter(function(p){return p.state==='상방';}),true)
+    +trTable('newDn','하방',TR_NEW,today.filter(function(p){return p.state==='하방';}),true)+'</div>';
+  h+='<div class="card">'+trBandBar('on')
+    +'<div class="sbar"><select id="trSort"><option value="hi">현재 수익률 높은순</option><option value="lo">현재 수익률 낮은순</option><option value="pick">뽑은 날 최신순</option></select></div>'
+    +trTable('on','추적 중',TR_ON,on)+'</div>';
+  h+='<div class="card">'+trBandBar('end')+trTable('end','종료된 건',TR_END,end)+'</div>';
+  var W=TR.weekly||[];
+  h+='<div class="card"><div class="card-title">주간 리포트</div>';
+  if(!W.length) h+='<div class="mempty">'+TR_NONE+'</div>';
+  else{
+    h+='<div class="tr-wrap"><table><thead><tr><th>주</th><th>기간</th><th>건수</th></tr></thead><tbody>'+W.map(function(w){
+      return '<tr data-wk="'+esc(w.week)+'"><td>'+esc(w.week)+'</td><td>'+esc(trDay(w.from))+' ~ '+esc(trDay(w.to))+'</td><td>'+(((w.groups||{})['전체']||{}).n||0)+'</td></tr>';
+    }).join('')+'</tbody></table></div>';
+    var cur=null; for(var i=0;i<W.length;i++){ if(W[i].week===TR_WK) cur=W[i]; }
+    if(cur) h+=trTable('wk_'+cur.week,esc(cur.week)+' 묶음별 표',TR_WKC,trGroupRows(cur.groups),true)
+      +trTable('cum_'+cur.week,esc(cur.week)+' 누적 표',TR_WKC,trGroupRows(cur.cum),true)
+      +'<div class="tr-note">'+esc(cur.note||'')+'</div>';
+  }
+  h+='</div>';
+  box.innerHTML=h;
+  var s=document.getElementById('trSort'); if(s) s.value=TR_SORT;
+}
+// CSV 내려받기 — 회원 목록 내려받기와 같은 방식 (엑셀에서 열리는 CSV)
+function trCsv(id){
+  var t=TR_TBL[id]; if(!t) return;
+  var rows=[t.cols.map(function(c){return csvCell(c[0]);})];
+  t.rows.forEach(function(r){
+    rows.push(t.cols.map(function(c){
+      var v=trVal(c,r);
+      if(v==null) return '';
+      if(typeof v==='number') return v;                    // 숫자는 그대로
+      return csvCell(c[2]==='d'?trDay(v):v);
+    }));
+  });
+  var d=new Date(), pad=function(n){return (n<10?'0':'')+n;};
+  var blob=new Blob(['﻿'+rows.map(function(r){return r.join(',');}).join('\r\n')],{type:'text/csv;charset=utf-8'});
+  var a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='track_'+id+'_'+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+'.csv';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){URL.revokeObjectURL(a.href);},1000);
+}
+// 종목명을 누르면 작도 도구(차트 화면)에서 그 종목을 연다 — 거기서 종목을 검색했을 때와 같은 동작
+function trOpen(code,name){
+  var it=document.querySelector('.sb-item[onclick*="drawing"]'); if(!it) return;
+  showPage('drawing',it); loadStock(code,name);
+}
+document.addEventListener('click',function(e){
+  if(!e.target.closest) return;
+  var c=e.target.closest('[data-trcsv]'); if(c){ trCsv(c.getAttribute('data-trcsv')); return; }
+  var f=e.target.closest('.trf'); if(f){ TR_BAND[f.getAttribute('data-trband')]=f.getAttribute('data-v'); paintTrack(); return; }
+  var n=e.target.closest('.tr-name'); if(n){ trOpen(n.getAttribute('data-code'),n.getAttribute('data-name')); return; }
+  var w=e.target.closest('tr[data-wk]'); if(w){ var k=w.getAttribute('data-wk'); TR_WK=(TR_WK===k)?null:k; paintTrack(); }
+});
+document.addEventListener('change',function(e){ if(e.target&&e.target.id==='trSort'){ TR_SORT=e.target.value; paintTrack(); } });
 
 // ===== 작도 도구 =====
 var currentCode='005930';
