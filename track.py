@@ -278,6 +278,7 @@ def main():
     cal = [b['d'] for b in idx['kospi']]
     done_days = [d for d in cal if d < today or (d == today and closed_today)]      # 끝난 거래일
     todo = [d for d in done_days if d >= start and d > last]
+    if "--stat" in a and not todo and last: todo = [last]
     print(f"지금 {now.strftime('%Y-%m-%d %H:%M')} KST / 마지막 처리일 {last or '없음'} / 처리할 거래일 {todo or '없음'}", flush=True)
 
     # 오늘의 100종목 (지난 날을 따라잡을 때도 이 목록을 쓴다. 첫 기준일만 seed 파일)
@@ -318,6 +319,16 @@ def main():
     miss60 = [c for c in need60 if D1.get(c) and len(D1[c]) >= 60 and not M60.get(c)]
     print(f"시세 받은 종목: 일봉 {len(need) - len(miss)} / {len(need)}, 60분봉 {len(need60) - len(miss60)} / {len(need60)}", flush=True)
     if todo and (miss60 or len(miss) > len(need) * 0.2): raise SystemExit("시세를 다 받지 못해 중단 (아무것도 저장하지 않음)")
+
+    # --stat: 받은 시세의 모양만 찍고 끝낸다 (진단용. 분석 값·종목명은 찍지 않고, 아무것도 저장하지 않는다)
+    if "--stat" in a:
+        import hashlib
+        def hs(bars, upto): return hashlib.md5(json.dumps([[b['d'], b.get('t', ''), b['o'], b['h'], b['l'], b['c'], b['v']] for b in (bars or []) if b['d'] <= upto]).encode()).hexdigest()[:8]
+        for d in (todo or [last]):
+            for i, it in enumerate(uni_for(d) or []):
+                d1 = [b for b in (D1.get(it['code']) or []) if b['d'] <= d]; m = [b for b in (M60.get(it['code']) or []) if b['d'] <= d]
+                print("STAT", d, i, len(d1), d1[0]['d'] if d1 else '', hs(d1, d), len(m), (m[0]['d'] + m[0]['t']) if m else '', (m[-1]['d'] + m[-1]['t']) if m else '', hs(m, d), flush=True)
+        return
 
     changed_p = set(); changed_d = set()
 
