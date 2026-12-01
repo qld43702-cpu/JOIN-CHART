@@ -10,10 +10,12 @@ JOIN-CHART 녹색선 아래 종목 — 매일 한 번(평일 장 마감 뒤) Git
 하는 일 (scripts/backtest/below_past_green.py 와 같은 계산)
   대상: 코스피·코스닥 각각 그날 거래량 상위 100종목. ETF·ETN·스팩·우선주·상장 펀드 제외.
         거래량 = 당일 계산은 네이버 목록에 같이 오는 그날 거래량, 지난 날짜는 야후 일봉.
-  단기(15분봉) 탭 기준. 마지막 15분봉의 종가는 그날 종가로 맞춘다(사이트가 LS 현재가로 덮어쓰는 것과 같은 처리).
+  단기(15분봉) 탭 기준. 마지막 15분봉의 종가는 그날 정규장 종가(야후 일봉 종가)로 맞춘다(사이트가 LS 현재가로 덮어쓰는 것과 같은 처리).
   녹색 선 값 = chart-core.js 841행 fwave(..., PAST_I, PAST_P) 의 현재 봉 위치 값
         시작 (anchor_idx, anchor_price) → 끝 (봉 수 + fut − 1, up_target) 직선.
-  기본 조건(base): ① 현재가 < 녹색 선 값  ② 상태 상방  ③ 녹색 선 값 ≤ up_target.
+  기본 조건(base): ① 현재가 < 녹색 선 값  ② 상태 상방  ③ 녹색 선 값 ≤ up_target
+        ④ 최근 변곡(recent_pivot) 봉부터 마지막 봉까지 어떤 15분봉의 고가도 그 봉 위치의 녹색 선 값 이상이 된 적 없음
+           (닿은 적이 있으면 touched=True, 처음 닿은 봉의 날짜·시각 touchAt). base3 = ①②③ 만 본 것.
   선을 계산한 종목은 조건에 안 맞아도 모두 저장한다. 날짜마다 문서 하나, 이미 있는 날짜는 건너뛴다.
 
 분석 함수는 api/analyze.py 에서 그대로 읽어 실행한다(그 파일은 고치지 않음).
@@ -89,11 +91,10 @@ def yahoo_vol(ticker, day):
     return "ERR"
 
 
-def naver_close(code, day):
-    d2 = (_dt.datetime.strptime(day, "%Y%m%d") + _dt.timedelta(days=1)).strftime("%Y%m%d")
-    j = T._get_json(f"https://api.stock.naver.com/chart/domestic/item/{code}/day?startDateTime={day}0000&endDateTime={d2}0000")
-    for k in (j or []):
-        if isinstance(k, dict) and k.get('localDate') == day and k.get('closePrice'): return float(k['closePrice'])
+def day_close(ticker, day):
+    """그날 정규장 종가 = 야후 일봉 종가. (네이버 일봉 차트의 종가는 정규장 종가와 달라서 쓰지 않는다)"""
+    for b in (T.yfetch(ticker, "1mo", "1d") or []):
+        if b['d'] == day and b['c'] > 0: return float(b['c'])
     return None
 
 
@@ -137,16 +138,25 @@ def calc(S, it, m15, close, day):
     past_p = float(pj['anchor_price']) if pj.get('anchor_price') is not None else float(ch[past_i]['c'])
     line = past_p + (upT - past_p) * ((n - 1) - past_i) / max(1, (total - 1) - past_i)
     if line <= 0 or cur <= 0: return None, '선 값이 0 이하'
-    k0 = len(m15) - n + past_i                          # 잘린 앞 봉 수만큼 밀어 원본 봉에서 날짜·시각을 읽는다
-    src = m15[k0] if 0 <= k0 < len(m15) and abs(m15[k0]['c'] - float(ch[past_i]['c'])) < 1e-6 else None
-    at = (src['d'] + " " + src['t'][:2] + ":" + src['t'][2:4]) if src else str(ch[past_i].get('rawd') or ch[past_i].get('d') or '')
+    def bar_at(i):                                      # 잘린 앞 봉 수만큼 밀어 원본 봉에서 날짜·시각을 읽는다
+        k0 = len(m15) - n + i
+        src = m15[k0] if 0 <= k0 < len(m15) and abs(m15[k0]['c'] - float(ch[i]['c'])) < 0.006 else None
+        return (src['d'] + " " + src['t'][:2] + ":" + src['t'][2:4]) if src else str(ch[i].get('rawd') or ch[i].get('d') or '')
+    at = bar_at(past_i)
     state = '하방' if zig_down([float(b['c']) for b in ch], THR) else '상방'
+    # ④ 최근 변곡(recent_pivot) 봉부터 마지막 봉까지, 고가가 그 봉 위치의 녹색 선 값 이상이 된 첫 봉
+    den = max(1, (total - 1) - past_i); touch_i = None
+    for i in range(max(0, int(recent_i)), n):
+        if float(ch[i]['h']) >= past_p + (upT - past_p) * (i - past_i) / den: touch_i = i; break
+    touched = touch_i is not None
     return {'code': it['code'], 'name': it['name'], 'market': it['market'], 'close': cur, 'line': round(line, 2),
             'upPct': round((line / cur - 1) * 100, 2), 'vol': int(it['vol']), 'volRank': it['volRank'],
             'anchorAt': at, 'anchorPrice': past_p, 'anchorFirst': past_i == 0, 'state': state,
             'risk': None if risk is None else round(float(risk), 2), 'upTarget': round(upT, 2), 'tgtPct': round((upT / cur - 1) * 100, 2),
             'noSite': not it['code'].isdigit(),
-            'base': bool(cur < line and state == '상방' and line <= upT)}, ''
+            'touched': touched, 'touchAt': bar_at(touch_i) if touched else '',
+            'base3': bool(cur < line and state == '상방' and line <= upT),
+            'base': bool(cur < line and state == '상방' and line <= upT and not touched)}, ''
 
 
 def main():
@@ -162,7 +172,9 @@ def main():
     ldate = collections.Counter(x['ldate'] for mk in lists for x in lists[mk] if x['ldate']).most_common(1)[0][0]
     live = day is None or day == ldate                   # 목록의 거래량이 곧 그날 거래량인가
     if day is None: day = ldate
-    if live and status == "OPEN":
+    # 장이 끝났는지는 시각으로 본다 (네이버 장 상태는 정규장이 끝난 16:45 에도 OPEN 이어서 12/1 예약 실행이 저장하지 않고 끝났음)
+    nowk = _dt.datetime.now(_KST)
+    if live and day == nowk.strftime("%Y%m%d") and nowk.strftime("%H%M") < "1540":
         print(f"장중이라 {day} 자료가 아직 끝나지 않음 — 저장하지 않고 끝냄"); return
 
     st = T.FileStore(dry) if dry else T.FireStore()
@@ -196,7 +208,7 @@ def main():
 
     def job(it):
         m15 = T.yfetch(it['code'] + T.suffix(it['market']), "60d", "15m")
-        close = naver_close(it['code'], day)
+        close = day_close(it['code'] + T.suffix(it['market']), day)
         if close is None and live and it['ldate'] == day: close = it['lclose']
         return it, m15, close
 
@@ -214,16 +226,17 @@ def main():
     def cnt(fn): return {'kospi': sum(1 for r in rows if r['market'] == "코스피" and fn(r)), 'kosdaq': sum(1 for r in rows if r['market'] == "코스닥" and fn(r))}
     now = _dt.datetime.now(_KST).strftime("%Y-%m-%d %H:%M")
     counts = {'target': len(items), 'calc': len(rows), 'noLine': dict(why),
-              'below': cnt(lambda r: r['close'] < r['line']), 'base': cnt(lambda r: r['base']),
+              'below': cnt(lambda r: r['close'] < r['line']), 'base': cnt(lambda r: r['base']), 'base3': cnt(lambda r: r['base3']),
               'universe': {'kospi': cnt_uni["코스피"], 'kosdaq': cnt_uni["코스닥"]}, 'volSrc': '네이버' if live else '야후'}
     st.put('green_days', day, {'date': day, 'updatedAt': now, 'counts': counts, 'rows': rows})
     dates = sorted(set(st.all('green_meta').get('dates', {}).get('list', []) + [day]))
     st.put('green_meta', 'dates', {'list': dates})
     st.put('green_meta', 'state', {'updatedAt': now, 'lastDate': dates[-1]})
     st.close()
-    b, c = counts['below'], counts['base']
+    b, c, c3 = counts['below'], counts['base'], counts['base3']
     print(f"{day} 저장: 대상 {len(items)} / 선 계산 {len(rows)} / 선 아래 {b['kospi'] + b['kosdaq']} (코스피 {b['kospi']}, 코스닥 {b['kosdaq']})"
-          f" / 기본 조건 {c['kospi'] + c['kosdaq']} (코스피 {c['kospi']}, 코스닥 {c['kosdaq']}) / 못 그림 {sum(why.values())} / 거래량 {counts['volSrc']}")
+          f" / 세 조건 {c3['kospi'] + c3['kosdaq']} (코스피 {c3['kospi']}, 코스닥 {c3['kosdaq']})"
+          f" / 기본 조건(네 가지) {c['kospi'] + c['kosdaq']} (코스피 {c['kospi']}, 코스닥 {c['kosdaq']}) / 못 그림 {sum(why.values())} / 거래량 {counts['volSrc']}")
 
 
 if __name__ == "__main__":

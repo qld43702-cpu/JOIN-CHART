@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1796121312 -->
+<!-- BUILD:1796166874 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -155,8 +155,8 @@ tr[data-wk]:hover td{background:#f7f9fc}
 </style>
 </head>
 <body>
-<script src="/i18n.js?v=1796121312"></script>
-<script src="/auth.js?v=1796121312" data-mode="admin"></script>
+<script src="/i18n.js?v=1796166874"></script>
+<script src="/auth.js?v=1796166874" data-mode="admin"></script>
 <div class="admin-wrap">
   <div class="sidebar">
     <div class="sb-logo">
@@ -629,7 +629,7 @@ document.addEventListener('click',function(e){
 document.addEventListener('change',function(e){ if(e.target&&e.target.id==='trSort'){ TR_SORT=e.target.value; paintTrack(); } });
 
 // ===== 녹색선 아래 종목 (서버 /api/admin?view=green — 관리자 토큰 검증. green.py 가 쌓은 자료를 보여 주기만 한다) =====
-// 기본 조건(base) = 현재가 < 녹색 선 값 · 상태 상방 · 녹색 선 값 ≤ 끝점 목표가. "전체 보기"를 켜면 조건에 안 맞는 종목도 같이 보인다.
+// 기본 조건(base) = 현재가 < 녹색 선 값 · 상태 상방 · 녹색 선 값 ≤ 끝점 목표가 · 최근 저점 이후 녹색 선에 닿은 적 없음(닿았으면 touched). "전체 보기"를 켜면 조건에 안 맞는 종목도 같이 보인다.
 var GR=null, GR_ALL=false, GR_MK='all', GR_SORT={k:'vol',dir:-1}, GR_ROWS=[], GR_TAB_T=null;
 function grAnchor(r){ return (r.anchorAt||'')+(r.anchorPrice!=null?' · '+Number(r.anchorPrice).toLocaleString('ko-KR',{maximumFractionDigits:0}):''); }
 // 열: [머리글, 항목 이름(정렬 기준), 모양]
@@ -639,6 +639,7 @@ function grTags(r){
   var t=[];
   if(r.anchorFirst) t.push('첫 봉');
   if(GR&&GR.prevCodes&&r.base) t.push(GR.prevCodes.indexOf(r.code)>=0?'전날에도':'새로');
+  if(r.touched) t.push('돌파 후 하락');
   if(r.noSite) t.push('사이트에서 못 엶');
   return t;
 }
