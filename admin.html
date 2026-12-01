@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1795995658 -->
+<!-- BUILD:1796121312 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -146,13 +146,17 @@ th.c-memo,td.c-memo{width:100%}
 .trf.on{background:#1b3a5c;border-color:#1b3a5c;color:#fff}
 .tr-sub{font-size:16px;font-weight:700;color:#1b3a5c;margin:18px 0 10px;display:flex;align-items:center;justify-content:space-between}
 .tr-note{color:#56687c;font-size:14px;margin-top:12px}
+/* 녹색선 아래 종목 (표·버튼은 추적 리포트 것을 그대로 쓴다) */
+.gr-th{cursor:pointer;white-space:nowrap}
+.gr-name{color:#185fa5;text-decoration:underline;cursor:pointer}
+.gr-tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:10px;border:1px solid #d5dce4;color:#56687c;font-size:12px;font-weight:600;white-space:nowrap}
 tr[data-wk]{cursor:pointer}
 tr[data-wk]:hover td{background:#f7f9fc}
 </style>
 </head>
 <body>
-<script src="/i18n.js?v=1795995658"></script>
-<script src="/auth.js?v=1795995658" data-mode="admin"></script>
+<script src="/i18n.js?v=1796121312"></script>
+<script src="/auth.js?v=1796121312" data-mode="admin"></script>
 <div class="admin-wrap">
   <div class="sidebar">
     <div class="sb-logo">
@@ -164,6 +168,7 @@ tr[data-wk]:hover td{background:#f7f9fc}
       <div class="sb-item" onclick="showPage('members',this)">👥 회원 관리</div>
       <div class="sb-item" onclick="showPage('drawing',this)">✏️ 작도 도구</div>
       <div class="sb-item" onclick="showPage('track',this)">📋 추적 리포트</div>
+      <div class="sb-item" onclick="showPage('green',this)">📉 녹색선 아래 종목</div>
     </div>
   </div>
 
@@ -214,6 +219,7 @@ tr[data-wk]:hover td{background:#f7f9fc}
 
     <!-- 추적 리포트 (보여 주기만 한다) -->
     <div class="page" id="page-track"><div id="trBody"></div></div>
+    <div class="page" id="page-green"><div id="grBody"></div></div>
 
     <!-- 작도 도구 (방송용) -->
     <div class="page drawing-page" id="page-drawing">
@@ -267,10 +273,11 @@ function showPage(id, el) {
   document.getElementById('page-'+id).classList.add('on');
   el.classList.add('on');
   if(window.fitTables) fitTables();   // 방금 보이게 된 표를 화면 너비에 맞춤
-  var titles={dashboard:'대시보드',members:'회원 관리',drawing:'작도 도구',track:'추적 리포트'};
+  var titles={dashboard:'대시보드',members:'회원 관리',drawing:'작도 도구',track:'추적 리포트',green:'녹색선 아래 종목'};
   document.getElementById('page-title').textContent=titles[id]||id;
   if(id==='drawing') setTimeout(initCanvas,100);
   if(id==='track') loadTrack();
+  if(id==='green') loadGreen();
 }
 
 // ===== 회원 관리 (서버 /api/admin — 관리자 토큰 검증, 프론트에서 Firestore 직접 쓰지 않음) =====
@@ -620,6 +627,107 @@ document.addEventListener('click',function(e){
   var w=e.target.closest('tr[data-wk]'); if(w){ var k=w.getAttribute('data-wk'); TR_WK=(TR_WK===k)?null:k; paintTrack(); }
 });
 document.addEventListener('change',function(e){ if(e.target&&e.target.id==='trSort'){ TR_SORT=e.target.value; paintTrack(); } });
+
+// ===== 녹색선 아래 종목 (서버 /api/admin?view=green — 관리자 토큰 검증. green.py 가 쌓은 자료를 보여 주기만 한다) =====
+// 기본 조건(base) = 현재가 < 녹색 선 값 · 상태 상방 · 녹색 선 값 ≤ 끝점 목표가. "전체 보기"를 켜면 조건에 안 맞는 종목도 같이 보인다.
+var GR=null, GR_ALL=false, GR_MK='all', GR_SORT={k:'vol',dir:-1}, GR_ROWS=[], GR_TAB_T=null;
+function grAnchor(r){ return (r.anchorAt||'')+(r.anchorPrice!=null?' · '+Number(r.anchorPrice).toLocaleString('ko-KR',{maximumFractionDigits:0}):''); }
+// 열: [머리글, 항목 이름(정렬 기준), 모양]
+var GR_COLS=[['순위','_no','i'],['종목명','name','grname'],['시장','market','t'],['현재가','close','n'],['녹색 선 값','line','n'],['선까지 올라갈 폭 %','upPct','p'],['목표가까지 %','tgtPct','p'],
+  ['거래량','vol','n'],['거래량 순위','volRank','i'],['전 시작점(날짜·가격)','anchorAt','anchor'],['상태','state','t'],['위험선','risk','n'],['끝점 목표가','upTarget','n']];
+function grTags(r){
+  var t=[];
+  if(r.anchorFirst) t.push('첫 봉');
+  if(GR&&GR.prevCodes&&r.base) t.push(GR.prevCodes.indexOf(r.code)>=0?'전날에도':'새로');
+  if(r.noSite) t.push('사이트에서 못 엶');
+  return t;
+}
+function grCell(c,r){
+  var f=c[2];
+  if(f==='grname'){
+    var nm=r.noSite?esc(r.name):'<span class="gr-name" data-code="'+esc(r.code)+'" data-name="'+esc(r.name)+'">'+esc(r.name)+'</span>';
+    return nm+grTags(r).map(function(t){return '<span class="gr-tag">'+esc(t)+'</span>';}).join('');
+  }
+  if(f==='anchor') return esc(grAnchor(r));
+  return trCell(c,r);
+}
+async function loadGreen(date){
+  var r; try{ r=await jcApi('/api/admin?view=green'+(date?'&date='+encodeURIComponent(date):'')); }catch(e){ r=null; }
+  GR=(r&&r.dates)?r:null; paintGreen();
+}
+function paintGreen(){
+  var box=document.getElementById('grBody');
+  if(!GR||!GR.dates.length){ GR_ROWS=[]; box.innerHTML='<div class="card"><div class="mempty">'+TR_NONE+'</div></div>'; return; }
+  var rows=(GR.rows||[]).filter(function(r){ return (GR_ALL||r.base)&&(GR_MK==='all'||r.market===GR_MK); });
+  var k=GR_SORT.k, dir=GR_SORT.dir;
+  if(k!=='_no') rows.sort(function(a,b){
+    var x=a[k], y=b[k];
+    if(x==null&&y==null) return 0; if(x==null) return 1; if(y==null) return -1;      // 값이 없는 줄은 맨 뒤
+    if(typeof x==='number'&&typeof y==='number') return (x-y)*dir;
+    return String(x).localeCompare(String(y),'ko')*dir;
+  });
+  rows.forEach(function(r,i){ r._no=i+1; });
+  GR_ROWS=rows;
+  var all=(GR.rows||[]).filter(function(r){ return GR_ALL||r.base; });
+  var nk=all.filter(function(r){return r.market==='코스피';}).length, nq=all.filter(function(r){return r.market==='코스닥';}).length;
+  var h='<div class="card"><div class="card-title">마지막 갱신 '+esc(GR.updatedAt||'—')+'</div>'
+    +'<div class="sbar"><select id="grDate">'+GR.dates.map(function(d){return '<option value="'+esc(d)+'"'+(d===GR.date?' selected':'')+'>'+esc(trDay(d))+'</option>';}).join('')+'</select></div>'
+    +'<div class="tr-note" style="margin-top:0">코스피 '+nk+' / 코스닥 '+nq+' / 합 '+(nk+nq)+'</div></div>';
+  h+='<div class="card"><div class="mfilter">'
+    +[['all','전체'],['코스피','코스피'],['코스닥','코스닥']].map(function(b){ return '<button class="trf'+(GR_MK===b[0]?' on':'')+'" data-grmk="'+b[0]+'">'+b[1]+'</button>'; }).join('')
+    +'<button class="trf'+(GR_ALL?' on':'')+'" data-grall="1">전체 보기</button></div>'
+    +'<div class="card-title"><span>'+esc(trDay(GR.date))+'</span><button class="btn btn-o" data-grcsv="1">CSV 내려받기</button></div>';
+  if(!rows.length) h+='<div class="mempty">'+TR_NONE+'</div>';
+  else h+='<div class="tr-wrap"><table><thead><tr>'+GR_COLS.map(function(c){
+      return '<th class="gr-th" data-grsort="'+c[1]+'">'+c[0]+(GR_SORT.k===c[1]?(GR_SORT.dir>0?' ▲':' ▼'):'')+'</th>';
+    }).join('')+'</tr></thead><tbody>'
+    +rows.map(function(r){ return '<tr>'+GR_COLS.map(function(c){return '<td>'+grCell(c,r)+'</td>';}).join('')+'</tr>'; }).join('')+'</tbody></table></div>';
+  h+='</div>';
+  box.innerHTML=h;
+}
+// CSV 내려받기 — 추적 리포트 내려받기와 같은 방식. 지금 화면에 보이는 줄 그대로.
+function grCsv(){
+  if(!GR) return;
+  var rows=[GR_COLS.map(function(c){return csvCell(c[0]);}).concat([csvCell('종목코드'),csvCell('표시')])];
+  GR_ROWS.forEach(function(r){
+    rows.push(GR_COLS.map(function(c){
+      var v=(c[2]==='anchor')?grAnchor(r):r[c[1]];
+      if(v==null) return '';
+      return (typeof v==='number')?v:csvCell(v);
+    }).concat([csvCell(r.code,true),csvCell(grTags(r).join(' '))]));
+  });
+  var blob=new Blob(['﻿'+rows.map(function(r){return r.join(',');}).join('\r\n')],{type:'text/csv;charset=utf-8'});
+  var a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='green_'+GR.date+'.csv';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){URL.revokeObjectURL(a.href);},1000);
+}
+// 종목명을 누르면 작도 도구(차트 화면)에서 그 종목을 열고, 결과가 뜨면 단기 탭으로 바꾼다 (차트가 받는 switchTab 신호를 그대로 씀)
+function grOpen(code,name){
+  var it=document.querySelector('.sb-item[onclick*="drawing"]'); if(!it) return;
+  showPage('drawing',it); clearInterval(GR_TAB_T);
+  var fr=document.getElementById('chart-frame');
+  var onLoad=function(){
+    fr.removeEventListener('load',onLoad);
+    var n=0, got=false;
+    var onMsg=function(e){ if(e.data&&e.data.type==='activeSfx'&&e.data.sfx==='10') got=true; };
+    window.addEventListener('message',onMsg);
+    GR_TAB_T=setInterval(function(){
+      if(got||++n>60){ clearInterval(GR_TAB_T); window.removeEventListener('message',onMsg); return; }   // 30초까지 기다림
+      pm({type:'switchTab',trk:'10'});
+    },500);
+  };
+  fr.addEventListener('load',onLoad);
+  loadStock(code,name);
+}
+document.addEventListener('click',function(e){
+  if(!e.target.closest) return;
+  if(e.target.closest('[data-grcsv]')){ grCsv(); return; }
+  var m=e.target.closest('[data-grmk]'); if(m){ GR_MK=m.getAttribute('data-grmk'); paintGreen(); return; }
+  if(e.target.closest('[data-grall]')){ GR_ALL=!GR_ALL; paintGreen(); return; }
+  var s=e.target.closest('[data-grsort]'); if(s){ var k=s.getAttribute('data-grsort'); GR_SORT=(GR_SORT.k===k)?{k:k,dir:-GR_SORT.dir}:{k:k,dir:(k==='name'||k==='market'||k==='state'||k==='volRank'||k==='_no'||k==='anchorAt')?1:-1}; paintGreen(); return; }
+  var g=e.target.closest('.gr-name'); if(g){ grOpen(g.getAttribute('data-code'),g.getAttribute('data-name')); return; }
+});
+document.addEventListener('change',function(e){ if(e.target&&e.target.id==='grDate') loadGreen(e.target.value); });
 
 // ===== 작도 도구 =====
 var currentCode='005930';

@@ -1,0 +1,230 @@
+# -*- coding: utf-8 -*-
+"""
+JOIN-CHART 녹색선 아래 종목 — 매일 한 번(평일 장 마감 뒤) GitHub Actions 에서 실행. 관리자 화면 "녹색선 아래 종목"이 읽는 자료를 쌓는다.
+
+  python green.py                    가장 최근에 끝난 거래일 것을 Firestore 에 쌓는다 (환경변수 FIREBASE_SERVICE_ACCOUNT_JSON)
+  python green.py --date YYYYMMDD    지난 날짜 것을 쌓는다
+  python green.py --redo             그 날짜 것이 이미 있어도 다시 계산해 바꾼다 (손으로 돌릴 때만)
+  python green.py --dry 파일.json     Firestore 대신 파일에 쌓는다 (시험용)
+
+하는 일 (scripts/backtest/below_past_green.py 와 같은 계산)
+  대상: 코스피·코스닥 각각 그날 거래량 상위 100종목. ETF·ETN·스팩·우선주·상장 펀드 제외.
+        거래량 = 당일 계산은 네이버 목록에 같이 오는 그날 거래량, 지난 날짜는 야후 일봉.
+  단기(15분봉) 탭 기준. 마지막 15분봉의 종가는 그날 종가로 맞춘다(사이트가 LS 현재가로 덮어쓰는 것과 같은 처리).
+  녹색 선 값 = chart-core.js 841행 fwave(..., PAST_I, PAST_P) 의 현재 봉 위치 값
+        시작 (anchor_idx, anchor_price) → 끝 (봉 수 + fut − 1, up_target) 직선.
+  기본 조건(base): ① 현재가 < 녹색 선 값  ② 상태 상방  ③ 녹색 선 값 ≤ up_target.
+  선을 계산한 종목은 조건에 안 맞아도 모두 저장한다. 날짜마다 문서 하나, 이미 있는 날짜는 건너뛴다.
+
+분석 함수는 api/analyze.py 에서 그대로 읽어 실행한다(그 파일은 고치지 않음).
+저장(Firestore): green_days/{YYYYMMDD} / green_meta/state
+기록(log)에는 건수만 찍는다 — 종목명은 찍지 않는다.
+"""
+import sys, re, json, time, collections
+import datetime as _dt
+import urllib.request, urllib.error
+from concurrent.futures import ThreadPoolExecutor
+
+import track as T
+
+TOPN = 100
+THR = 0.10            # 단기(15분봉) 변곡 기준
+FUT = 39              # api/analyze.py 938행
+_KST = T._KST
+
+
+def _num(s):
+    try: return float(str(s).replace(",", ""))
+    except Exception: return None
+
+
+def naver_all(market):
+    """네이버 시가총액 목록 전체 쪽. (목록, 장 상태)"""
+    m = "KOSPI" if market == "코스피" else "KOSDAQ"
+    out = []; page = 1; status = ''
+    while True:
+        j = T._get_json(f"https://m.stock.naver.com/api/stocks/marketValue/{m}?page={page}&pageSize=100")
+        if j is None: raise RuntimeError(f"종목 목록을 받지 못함: {market} {page}쪽")
+        status = j.get("marketStatus") or status
+        st = j.get("stocks", [])
+        if not st: break
+        for x in st:
+            out.append({'code': x.get("itemCode", ""), 'name': x.get("stockName", ""), 'type': x.get("stockEndType", ""), 'market': market,
+                        'lvol': _num(x.get("accumulatedTradingVolume")), 'lclose': _num(x.get("closePrice")),
+                        'ldate': str(x.get("localTradedAt") or "")[:10].replace("-", "")})
+        if page * 100 >= int(j.get("totalCount", 0)): break
+        page += 1
+    return out, status
+
+
+def keep(x):
+    """ETF·ETN·스팩·우선주·상장 펀드를 뺀다."""
+    if x['type'] != "stock": return False
+    if not re.fullmatch(r"[0-9A-Z]{6}", x['code']): return False
+    if "스팩" in x['name'] or "기업인수목적" in x['name']: return False
+    if x['code'][-1] != "0": return False            # 보통주는 코드 끝자리가 0
+    if "X클래스" in x['name']: return False
+    return True
+
+
+def yahoo_vol(ticker, day):
+    """지난 날짜의 일봉 거래량. 없으면 None, 받지 못하면 'ERR'"""
+    url = f"{T.YBASE}/{ticker}?range=1mo&interval=1d&includePrePost=false"
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=T.YHEAD), timeout=12) as r:
+                j = json.loads(r.read().decode("utf-8"))
+            res = (j.get("chart", {}).get("result") or [None])[0]
+            if not res: return None
+            ts = res.get("timestamp", []) or []; v = res["indicators"]["quote"][0].get("volume", [])
+            for i, t in enumerate(ts):
+                if _dt.datetime.fromtimestamp(t, _KST).strftime("%Y%m%d") == day and i < len(v) and v[i] is not None:
+                    return float(v[i])
+            return None
+        except urllib.error.HTTPError as e:
+            if e.code == 404: return None                # 야후에 없는 종목
+            time.sleep(1.5 * (attempt + 1))
+        except Exception:
+            time.sleep(1.5 * (attempt + 1))
+    return "ERR"
+
+
+def naver_close(code, day):
+    d2 = (_dt.datetime.strptime(day, "%Y%m%d") + _dt.timedelta(days=1)).strftime("%Y%m%d")
+    j = T._get_json(f"https://api.stock.naver.com/chart/domestic/item/{code}/day?startDateTime={day}0000&endDateTime={d2}0000")
+    for k in (j or []):
+        if isinstance(k, dict) and k.get('localDate') == day and k.get('closePrice'): return float(k['closePrice'])
+    return None
+
+
+def zig_down(cc, thr):
+    """build_projection 의 _pivots 와 같은 규칙. 최근 변곡이 고점이면 True(하방)"""
+    tr = 1; ex = cc[0]
+    for p in cc[1:]:
+        if tr == 1:
+            if p > ex: ex = p
+            elif ex > 0 and (ex - p) / ex >= thr: tr = -1; ex = p
+        else:
+            if p < ex: ex = p
+            elif ex > 0 and (p - ex) / ex >= thr: tr = 1; ex = p
+    return tr == -1
+
+
+def calc(S, it, m15, close, day):
+    """한 종목. 선을 계산하지 못하면 (None, 까닭)"""
+    m15 = [b for b in (m15 or []) if b['d'] <= day]
+    if len(m15) < 15 or m15[-1]['d'] != day: return None, '15분봉 부족'
+    if close is None: return None, '종가 없음'
+    m15[-1] = dict(m15[-1]); m15[-1]['c'] = close
+    if close > m15[-1]['h']: m15[-1]['h'] = close
+    if close < m15[-1]['l']: m15[-1]['l'] = close
+    try:
+        dd = S['build_drawings'](m15, kr=True)
+        if 'draws' not in dd: return None, '작도 불가'
+        S['resolve_risk'](dd, None)
+        risk = dd['risks'][0]['yc'] if dd.get('risks') else None
+        pj = S['build_projection'](dd['chart'], dd['draws'], risk, fut=FUT, market=it['market'], period='week', all_risks=dd.get('all_risks'))
+    except Exception:
+        return None, '계산 오류'
+    if not pj or pj.get('up_target') is None: return None, '예측 없음'
+    ch = dd['chart']; n = len(ch); cur = float(ch[-1]['c']); upT = float(pj['up_target'])
+    # chart-core.js 564, 694~700, 703~716, 841
+    fut = pj.get('fut') or 63; total = n + fut
+    anchor_i = pj['anchor_idx'] if pj.get('anchor_idx') is not None else n - 1
+    recent_i = pj.get('recent_pivot')
+    past_i = anchor_i if (recent_i is not None and recent_i < n and anchor_i != recent_i) else None
+    if past_i is None: return None, '전 시작점 없음'
+    past_p = float(pj['anchor_price']) if pj.get('anchor_price') is not None else float(ch[past_i]['c'])
+    line = past_p + (upT - past_p) * ((n - 1) - past_i) / max(1, (total - 1) - past_i)
+    if line <= 0 or cur <= 0: return None, '선 값이 0 이하'
+    k0 = len(m15) - n + past_i                          # 잘린 앞 봉 수만큼 밀어 원본 봉에서 날짜·시각을 읽는다
+    src = m15[k0] if 0 <= k0 < len(m15) and abs(m15[k0]['c'] - float(ch[past_i]['c'])) < 1e-6 else None
+    at = (src['d'] + " " + src['t'][:2] + ":" + src['t'][2:4]) if src else str(ch[past_i].get('rawd') or ch[past_i].get('d') or '')
+    state = '하방' if zig_down([float(b['c']) for b in ch], THR) else '상방'
+    return {'code': it['code'], 'name': it['name'], 'market': it['market'], 'close': cur, 'line': round(line, 2),
+            'upPct': round((line / cur - 1) * 100, 2), 'vol': int(it['vol']), 'volRank': it['volRank'],
+            'anchorAt': at, 'anchorPrice': past_p, 'anchorFirst': past_i == 0, 'state': state,
+            'risk': None if risk is None else round(float(risk), 2), 'upTarget': round(upT, 2), 'tgtPct': round((upT / cur - 1) * 100, 2),
+            'noSite': not it['code'].isdigit(),
+            'base': bool(cur < line and state == '상방' and line <= upT)}, ''
+
+
+def main():
+    a = sys.argv[1:]
+    dry = a[a.index("--dry") + 1] if "--dry" in a else None
+    day = a[a.index("--date") + 1] if "--date" in a and a.index("--date") + 1 < len(a) else ''
+    day = day if re.fullmatch(r"\d{8}", day or '') else None
+    redo = "--redo" in a
+
+    lists = {}; status = ''
+    for mk in ("코스피", "코스닥"):
+        lists[mk], s = naver_all(mk); status = s or status
+    ldate = collections.Counter(x['ldate'] for mk in lists for x in lists[mk] if x['ldate']).most_common(1)[0][0]
+    live = day is None or day == ldate                   # 목록의 거래량이 곧 그날 거래량인가
+    if day is None: day = ldate
+    if live and status == "OPEN":
+        print(f"장중이라 {day} 자료가 아직 끝나지 않음 — 저장하지 않고 끝냄"); return
+
+    st = T.FileStore(dry) if dry else T.FireStore()
+    if day in st.all('green_meta').get('dates', {}).get('list', []) and not redo:
+        print(f"{day} 자료가 이미 있음 — 건너뜀"); return
+
+    uni = [x for mk in lists for x in lists[mk] if keep(x)]
+    if live:
+        for x in uni: x['vol'] = x['lvol'] if x['ldate'] == day else None
+    else:
+        with ThreadPoolExecutor(max_workers=12) as ex:
+            vols = list(ex.map(lambda x: yahoo_vol(x['code'] + T.suffix(x['market']), day), uni))
+        for _ in range(2):
+            bad = [i for i, v in enumerate(vols) if v == "ERR"]
+            if not bad: break
+            time.sleep(5)
+            for i in bad: vols[i] = yahoo_vol(uni[i]['code'] + T.suffix(uni[i]['market']), day)
+        nbad = sum(1 for v in vols if v == "ERR")
+        if nbad > len(uni) * 0.02: raise SystemExit(f"거래량을 받지 못한 종목 {nbad}개 — 저장하지 않고 끝냄")
+        for x, v in zip(uni, vols): x['vol'] = None if v == "ERR" else v
+
+    items = []; cnt_uni = {}
+    for mk in ("코스피", "코스닥"):
+        sub = sorted([x for x in uni if x['market'] == mk and x['vol']], key=lambda x: -x['vol'])
+        cnt_uni[mk] = len(sub)
+        if len(sub) < TOPN: raise SystemExit(f"{mk} 거래량 있는 종목 {len(sub)}개 — 저장하지 않고 끝냄")
+        for rank, x in enumerate(sub[:TOPN], 1):
+            x['volRank'] = rank; items.append(x)
+
+    S = T.load_site()
+
+    def job(it):
+        m15 = T.yfetch(it['code'] + T.suffix(it['market']), "60d", "15m")
+        close = naver_close(it['code'], day)
+        if close is None and live and it['ldate'] == day: close = it['lclose']
+        return it, m15, close
+
+    rows = []; why = collections.Counter(); nofetch = 0
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for it, m15, close in ex.map(job, items):
+            if m15 is None: nofetch += 1
+            r, w = calc(S, it, m15, close, day)
+            if r: rows.append(r)
+            else: why[w] += 1
+    if nofetch > len(items) * 0.1 or len(rows) < len(items) * 0.5:
+        raise SystemExit(f"15분봉을 받지 못한 종목 {nofetch}개, 계산한 종목 {len(rows)}개 — 저장하지 않고 끝냄")
+
+    rows.sort(key=lambda r: -r['vol'])
+    def cnt(fn): return {'kospi': sum(1 for r in rows if r['market'] == "코스피" and fn(r)), 'kosdaq': sum(1 for r in rows if r['market'] == "코스닥" and fn(r))}
+    now = _dt.datetime.now(_KST).strftime("%Y-%m-%d %H:%M")
+    counts = {'target': len(items), 'calc': len(rows), 'noLine': dict(why),
+              'below': cnt(lambda r: r['close'] < r['line']), 'base': cnt(lambda r: r['base']),
+              'universe': {'kospi': cnt_uni["코스피"], 'kosdaq': cnt_uni["코스닥"]}, 'volSrc': '네이버' if live else '야후'}
+    st.put('green_days', day, {'date': day, 'updatedAt': now, 'counts': counts, 'rows': rows})
+    dates = sorted(set(st.all('green_meta').get('dates', {}).get('list', []) + [day]))
+    st.put('green_meta', 'dates', {'list': dates})
+    st.put('green_meta', 'state', {'updatedAt': now, 'lastDate': dates[-1]})
+    st.close()
+    b, c = counts['below'], counts['base']
+    print(f"{day} 저장: 대상 {len(items)} / 선 계산 {len(rows)} / 선 아래 {b['kospi'] + b['kosdaq']} (코스피 {b['kospi']}, 코스닥 {b['kosdaq']})"
+          f" / 기본 조건 {c['kospi'] + c['kosdaq']} (코스피 {c['kospi']}, 코스닥 {c['kosdaq']}) / 못 그림 {sum(why.values())} / 거래량 {counts['volSrc']}")
+
+
+if __name__ == "__main__":
+    main()

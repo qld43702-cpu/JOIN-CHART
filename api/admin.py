@@ -2,6 +2,7 @@
 #  회원 관리 — 관리자(users/{uid}.role == "admin") 전용
 #  GET  /api/admin                       → 가입자 목록
 #  GET  /api/admin?view=track            → 추적 리포트 자료 (track.py 가 Firestore 에 쌓은 것)
+#  GET  /api/admin?view=green&date=YYYYMMDD → 녹색선 아래 종목 (green.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
 #  POST /api/admin {uid, action}          action: approve(승인 30일) / extend(연장 +30일) / suspend(정지) / unsuspend(해제)
 #  POST /api/admin {uid, action:'memo', memo}        회원 메모 저장 (입금자명 등)
 #  POST /api/admin {uid, action:'setexp', date}      만료일 직접 지정 (YYYY-MM-DD, 한국 날짜의 그날 끝까지)
@@ -54,11 +55,34 @@ def _track():
     weekly.sort(key=lambda w:str(w.get('week') or ''),reverse=True)   # 최근 주부터
     return {'updatedAt':meta.get('updatedAt') or '','lastDate':meta.get('lastDate') or '','picks':picks,'weekly':weekly}
 
+def _green(date):
+    """녹색선 아래 종목 (green.py 가 쌓은 자료를 읽기만 한다). date 가 없거나 쌓인 날짜가 아니면 가장 최근 날짜.
+    prevCodes = 바로 앞 날짜에 기본 조건으로 목록에 있던 종목코드 (앞 날짜가 없으면 None)."""
+    db=_auth.db()
+    m=db.collection('green_meta').document('state').get()
+    meta=m.to_dict() if m.exists else {}
+    d=db.collection('green_meta').document('dates').get()
+    dates=sorted((d.to_dict() or {}).get('list') or []) if d.exists else []
+    out={'updatedAt':meta.get('updatedAt') or '','dates':dates[::-1],'date':'','prevDate':'','prevCodes':None,'counts':{},'rows':[]}
+    if not dates: return out
+    if date not in dates: date=dates[-1]
+    s=db.collection('green_days').document(date).get()
+    doc=s.to_dict() if s.exists else {}
+    out.update({'date':date,'counts':doc.get('counts') or {},'rows':doc.get('rows') or [],'dayUpdatedAt':doc.get('updatedAt') or ''})
+    i=dates.index(date)
+    if i>0:
+        p=db.collection('green_days').document(dates[i-1]).get()
+        out['prevDate']=dates[i-1]
+        out['prevCodes']=[r.get('code') for r in ((p.to_dict() or {}).get('rows') or []) if r.get('base')] if p.exists else []
+    return out
+
 class handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             if not is_admin(self.headers): return _auth.send_json(self,403,{'error':'forbidden'})
-            if (parse_qs(urlparse(self.path).query).get('view') or [''])[0]=='track': return _auth.send_json(self,200,_track())
+            q=parse_qs(urlparse(self.path).query); view=(q.get('view') or [''])[0]
+            if view=='track': return _auth.send_json(self,200,_track())
+            if view=='green': return _auth.send_json(self,200,_green((q.get('date') or [''])[0]))
             rows=[]; n=_auth.now(); today=n.astimezone(_auth._KST).date()
             for s in _auth.db().collection('users').stream():
                 u=s.to_dict(); exp=u.get('expiresAt')

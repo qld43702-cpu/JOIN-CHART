@@ -1,0 +1,38 @@
+name: 녹색선 아래 종목 쌓기
+
+# 관리자 화면 "녹색선 아래 종목"용. 결과는 Firestore 에만 쌓고 저장소에는 아무것도 남기지 않는다.
+on:
+  schedule:
+    # 한국시간 매일 오후 4시 30분 (UTC 07:30), 평일 — track.yml 과 같은 시각
+    - cron: '30 7 * * 1-5'
+  workflow_dispatch:   # 수동 실행 버튼
+    inputs:
+      date:
+        description: '지난 날짜를 쌓을 때만: YYYYMMDD (비우면 가장 최근에 끝난 거래일)'
+        type: string
+        default: ''
+      redo:
+        description: '그 날짜 것이 이미 있어도 다시 계산해 바꿈'
+        type: boolean
+        default: false
+
+jobs:
+  green:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 코드 가져오기
+        uses: actions/checkout@v4
+
+      - name: 파이썬 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 라이브러리 설치
+        run: pip install -q firebase-admin
+
+      - name: 녹색선 아래 종목 쌓기
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          GREEN_DATE: ${{ inputs.date }}
+        run: python green.py --date "$GREEN_DATE" ${{ inputs.redo && '--redo' || '' }}
