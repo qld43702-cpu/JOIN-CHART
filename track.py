@@ -17,7 +17,7 @@ JOIN-CHART 추적 관찰 — 매일 한 번(평일 장 마감 뒤) GitHub Action
 분석 함수(build_drawings / resolve_risk / build_projection 등)는 api/analyze.py 에서 그대로 읽어 실행한다(그 파일은 고치지 않음).
 저장(Firestore): track_picks / track_days / track_weekly / track_meta
 """
-import os, sys, re, json, ast, time, statistics
+import os, sys, re, json, ast, time, statistics, collections
 import datetime as _dt
 import urllib.request, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
@@ -250,6 +250,49 @@ def week_of(d):
 
 
 # ───────────── 실행 ─────────────
+def compare_saved(picks, D):
+    """진단(--cmp): D 날짜에 저장된 봉(시·고·저·종)과 그날 채운 매수가를, 지금 다시 받은 야후 일봉·네이버 일봉과 견준다.
+    건수와 차이(%)만 찍는다. 종목명·종목코드는 찍지 않고, 아무것도 저장하지 않는다."""
+    tg = sorted([p for p in picks.values() if any(x['d'] == D for x in p.get('days', []))], key=lambda p: p['id'])
+    d2 = (_dt.datetime.strptime(D, "%Y%m%d") + _dt.timedelta(days=1)).strftime("%Y%m%d")
+
+    def job(p):
+        y = yfetch(p['code'] + suffix(p['market']), "1mo", "1d")
+        j = _get_json(f"https://api.stock.naver.com/chart/domestic/item/{p['code']}/day?startDateTime={D}0000&endDateTime={d2}0000")
+        nv = next((k for k in (j or []) if isinstance(k, dict) and k.get('localDate') == D), None)
+        return p, next((b for b in (y or []) if b['d'] == D), None), nv
+    with ThreadPoolExecutor(max_workers=4) as ex: res = list(ex.map(job, tg))
+
+    def num(v):
+        try: return float(str(v).replace(",", ""))
+        except Exception: return None
+    def dif(a, b): return None if (a is None or b is None or not b) else (a / b - 1) * 100
+    def bad(x): return x is not None and abs(x) > 1e-4
+    KEYS = (('o', '시', 'openPrice'), ('h', '고', 'highPrice'), ('l', '저', 'lowPrice'), ('c', '종', 'closePrice'))
+    ny = sum(1 for _, y, _n in res if y); nn = sum(1 for _, _y, n in res if n)
+    print(f"CMP {D}: 대상 {len(tg)}건 / 야후 다시 받음 {ny} / 네이버 받음 {nn}", flush=True)
+    cy = collections.Counter(); cn = collections.Counter(); cyn = collections.Counter(); my = mn = myn = 0.0; ky = kn = kyn = 0; kb = 0
+    for i, (p, y, nv) in enumerate(res):
+        s = next(x for x in p['days'] if x['d'] == D)
+        a = {k: dif(s[k], y[k]) if y else None for k, _, _ in KEYS}                       # 저장값 ÷ 지금 야후 − 1
+        b = {k: dif(s[k], num(nv.get(f))) if nv else None for k, _, f in KEYS}            # 저장값 ÷ 네이버 − 1
+        c = {k: dif(y[k], num(nv.get(f))) if (y and nv) else None for k, _, f in KEYS}    # 지금 야후 ÷ 네이버 − 1
+        bp = dif(p.get('buyPrice'), y['o']) if (y and p.get('buyDate') == D) else None    # 그날 채운 매수가 ÷ 지금 야후 시가 − 1
+        for k, _, _ in KEYS:
+            if bad(a[k]): cy[k] += 1; my = max(my, abs(a[k]))
+            if bad(b[k]): cn[k] += 1; mn = max(mn, abs(b[k]))
+            if bad(c[k]): cyn[k] += 1; myn = max(myn, abs(c[k]))
+        ky += any(bad(a[k]) for k in a); kn += any(bad(b[k]) for k in b); kyn += any(bad(c[k]) for k in c); kb += bad(bp)
+        if any(bad(v) for v in list(a.values()) + list(b.values()) + list(c.values()) + [bp]):
+            def fmt(dct): return " ".join(f"{h}{'—' if dct[k] is None else format(dct[k], '+.2f')}" for k, h, _ in KEYS)
+            print(f"CMP #{i + 1} 뽑은날 {p['pickDate']} {p['dayNo']}일째 | 저장÷야후 {fmt(a)} | 저장÷네이버 {fmt(b)} | 야후÷네이버 {fmt(c)} | 매수가÷야후시가 {'—' if bp is None else format(bp, '+.2f')}", flush=True)
+    def cs(cc): return ", ".join(f"{h} {cc[k]}" for k, h, _ in KEYS)
+    print(f"CMP 저장값≠지금 야후: {ky}건 ({cs(cy)}) 가장 큰 차이 {my:.2f}%", flush=True)
+    print(f"CMP 저장값≠네이버: {kn}건 ({cs(cn)}) 가장 큰 차이 {mn:.2f}%", flush=True)
+    print(f"CMP 지금 야후≠네이버: {kyn}건 ({cs(cyn)}) 가장 큰 차이 {myn:.2f}%", flush=True)
+    print(f"CMP 그날 채운 매수가≠지금 야후 시가: {kb}건", flush=True)
+
+
 def main():
     dry = None; start = START
     a = sys.argv[1:]
@@ -263,6 +306,11 @@ def main():
 
     picks = store.all("track_picks"); days = store.all("track_days"); meta = store.all("track_meta").get("state") or {}
     last = meta.get("lastDate") or ""
+
+    # --cmp: 마지막 처리일에 저장된 봉을 지금 다시 받은 값과 견주기만 한다 (진단용. 저장하지 않음)
+    if "--cmp" in a:
+        if last: compare_saved(picks, last)
+        return
 
     # --redo: 마지막 처리일을 다시 계산한다. 그날 뽑힌 건이 모두 "대기"(매수 전)일 때만.
     if "--redo" in a and last:
