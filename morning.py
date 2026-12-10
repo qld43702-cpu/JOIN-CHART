@@ -8,9 +8,13 @@ JOIN-CHART 아침 거래량 겹침 — 평일 09:10(한국) 에 GitHub Actions �
   python morning.py --dry 파일.json  Firestore 대신 파일을 읽고 쓴다 (시험용)
 
 하는 일
-  그 시각의 거래량 상위: 코스피 100 + 코스닥 100. ETF·ETN·스팩·우선주·상장 펀드 제외(green.py 의 keep 과 같은 기준).
-        거래량·현재가·전일 대비 % = 네이버 목록에 같이 오는 값.
-  두 목록 중 하나라도 겹치는 종목만 남겨 거래량이 큰 순으로 쌓는다.
+  그 시각의 회전율 상위: 코스피 100 + 코스닥 100. 네이버 목록의 전 종목에서 계산해 고른다.
+        ETF·ETN·스팩·우선주·상장 펀드 제외(green.py 의 keep 과 같은 기준). 거래대금이 MIN_VALUE(억 원) 미만인 종목은 뺀다.
+        회전율(%) = 거래대금 ÷ 시가총액 × 100.  거래대금·시가총액·거래량·현재가·전일 대비 % = 네이버 목록에 같이 오는 값.
+        거래량 순위 = 예전 기준(거래량 상위 코스피 100 + 코스닥 100, 합쳐 200) 안의 순위. 그 안에 없으면 비운다.
+        평소 대비 배수 = 그 시각까지의 거래대금 ÷ 직전 20거래일 평균 하루 거래대금.
+              하루 거래대금은 받을 곳이 없어 야후 일봉의 (고가+저가+종가)÷3 × 거래량 으로 어림한다(겹친 종목만 계산).
+  두 목록 중 하나라도 겹치는 종목만 남겨 회전율이 큰 순으로 쌓는다.
         녹색선 = green_days 의 가장 최근 날짜에서 기본 조건(base)인 종목
         위험선 = track_days 의 가장 최근 날짜에서 위험선 ±5% 안인 종목(새로 뽑힌 pick + 추적 중이라 안 뽑힌 tracking)
   겹친 종목마다 그 시각 기준으로 다시 계산한다(사이트와 같은 방식 — 야후 봉에 오늘 봉을 현재가로 씌움. api/analyze.py 865~883행):
@@ -29,8 +33,10 @@ from concurrent.futures import ThreadPoolExecutor
 import track as T
 import green as G
 
+MIN_VALUE = 0         # 거래대금 하한(억 원). 이 값 미만인 종목은 대상에서 뺀다
 TOPN = 100
-THR_S = 0.10          # 단기(15분봉) 변곡 기준
+AVG_DAYS = 20         # 평소 대비 배수의 기준: 직전 20거래일
+THR_S = 0.10         # 단기(15분봉) 변곡 기준
 OPEN_HM = "0900"
 L_GREEN, L_RISK, L_BOTH = "녹색선", "위험선", "둘 다"
 _KST = T._KST
@@ -53,6 +59,7 @@ def naver_now(market):
             out.append({'code': x.get("itemCode", ""), 'name': x.get("stockName", ""), 'type': x.get("stockEndType", ""), 'market': market,
                         'lvol': G._num(x.get("accumulatedTradingVolume")), 'lclose': G._num(x.get("closePrice")),
                         'chg': G._num(x.get("fluctuationsRatio")),
+                        'lval': G._num(x.get("accumulatedTradingValueRaw")), 'lcap': G._num(x.get("marketValueRaw")),      # 원
                         'ldate': str(x.get("localTradedAt") or "")[:10].replace("-", "")})
     return out
 
@@ -73,10 +80,38 @@ def with_today(bars, day, price, minute):
     return bars
 
 
+def avg_mult(val, d1, day):
+    """평소 대비 배수 = 지금까지의 거래대금(원) ÷ 직전 20거래일 평균 하루 거래대금(야후 일봉으로 어림). 못 구하면 None"""
+    past = [b for b in (d1 or []) if b['d'] < day][-AVG_DAYS:]
+    if len(past) < AVG_DAYS or not val: return None
+    avg = sum((b['h'] + b['l'] + b['c']) / 3 * b['v'] for b in past) / len(past)
+    return round(val / avg, 2) if avg > 0 else None
+
+
+def targets(lists, ldate):
+    """(회전율 상위 코스피 100 + 코스닥 100, 예전 기준인 거래량 상위 200의 {종목코드: 순위})"""
+    top = []; old = []
+    for mk in ("코스피", "코스닥"):
+        base = [x for x in lists[mk] if G.keep(x) and x['ldate'] == ldate and x['lvol']]
+        bv = sorted(base, key=lambda x: -x['lvol'])
+        if len(bv) < TOPN: raise RuntimeError(f"{mk} 거래량 있는 종목 {len(bv)}개")
+        old += bv[:TOPN]
+        bt = [x for x in base if x['lval'] and x['lcap'] and x['lval'] / 1e8 >= MIN_VALUE]
+        for x in bt: x['turn'] = round(x['lval'] / x['lcap'] * 100, 2); x['_turn'] = x['lval'] / x['lcap']
+        top += sorted(bt, key=lambda x: -x['_turn'])[:TOPN]
+    old.sort(key=lambda x: -x['lvol'])
+    vrank = {x['code']: i for i, x in enumerate(old, 1)}
+    top.sort(key=lambda x: -x['_turn'])
+    for i, x in enumerate(top, 1): x['vol'] = x['lvol']; x['turnRank'] = i; x['volRank'] = vrank.get(x['code'])
+    return top, vrank
+
+
 def one(S, it, day, m15, d1, m60, in_green, in_risk):
     """한 종목의 줄. 계산하지 못한 값은 None / ''."""
     price = it['lclose']
     r = {'code': it['code'], 'name': it['name'], 'market': it['market'], 'vol': int(it['vol']), 'volRank': it['volRank'],
+         'turn': it['turn'], 'turnRank': it['turnRank'], 'value': round(it['lval'] / 1e8, 1), 'mcap': round(it['lcap'] / 1e8),
+         'avgMult': avg_mult(it['lval'], d1, day),
          'price': price, 'chgPct': it['chg'], 'lists': L_BOTH if (in_green and in_risk) else (L_GREEN if in_green else L_RISK),
          'stateShort': '', 'stateLong': '', 'line': None, 'upPct': None, 'risk': None, 'riskDist': None}
     if not price or price <= 0: return r
@@ -105,13 +140,7 @@ def collect(read, S=None):
     lists = {mk: naver_now(mk) for mk in ("코스피", "코스닥")}
     at = _dt.datetime.now(_KST)                                   # 실제로 받은 시각
     ldate = collections.Counter(x['ldate'] for mk in lists for x in lists[mk] if x['ldate']).most_common(1)[0][0]
-    top = []
-    for mk in ("코스피", "코스닥"):
-        sub = sorted([x for x in lists[mk] if G.keep(x) and x['ldate'] == ldate and x['lvol']], key=lambda x: -x['lvol'])
-        if len(sub) < TOPN: raise RuntimeError(f"{mk} 거래량 있는 종목 {len(sub)}개")
-        top += sub[:TOPN]
-    top.sort(key=lambda x: -x['lvol'])
-    for i, x in enumerate(top, 1): x['vol'] = x['lvol']; x['volRank'] = i
+    top, vrank = targets(lists, ldate)
 
     gdates = sorted((read('green_meta', 'dates') or {}).get('list') or [])
     gdate = gdates[-1] if gdates else ''
@@ -130,9 +159,10 @@ def collect(read, S=None):
         for it, m15, d1, m60 in ex.map(job, hit):
             if m15 is None or d1 is None: nofetch += 1
             rows.append(one(S, it, ldate, m15, d1, m60, it['code'] in gset, it['code'] in rset))
-    rows.sort(key=lambda r: r['volRank'])
+    rows.sort(key=lambda r: r['turnRank'])
     counts = {'green': sum(1 for r in rows if r['lists'] == L_GREEN), 'risk': sum(1 for r in rows if r['lists'] == L_RISK),
-              'both': sum(1 for r in rows if r['lists'] == L_BOTH), 'total': len(rows), 'target': len(top)}
+              'both': sum(1 for r in rows if r['lists'] == L_BOTH), 'total': len(rows), 'target': len(top),
+              'oldTotal': sum(1 for c in vrank if c in gset or c in rset)}       # 예전 기준(거래량 상위 200)일 때의 겹친 건수
     return {'date': ldate, 'fetchedAt': at.strftime("%Y-%m-%d %H:%M:%S"), 'greenDate': gdate, 'riskDate': rdate,
             'counts': counts, 'rows': rows}, nofetch
 
@@ -181,8 +211,8 @@ def main():
     st.put('morning_meta', 'dates', {'list': dates})
     st.put('morning_meta', 'state', {'updatedAt': doc['fetchedAt'], 'lastDate': dates[-1]})
     st.close()
-    print(f"{today} 저장: 받은 시각 {doc['fetchedAt'][11:]} / 거래량 상위 {c['target']} / 겹침 {c['total']}"
-          f" (녹색선 {c['green']}, 위험선 {c['risk']}, 둘 다 {c['both']}) / 시세 못 받음 {nofetch}"
+    print(f"{today} 저장: 받은 시각 {doc['fetchedAt'][11:]} / 회전율 상위 {c['target']} / 겹침 {c['total']}"
+          f" (녹색선 {c['green']}, 위험선 {c['risk']}, 둘 다 {c['both']}) / 예전 기준(거래량 상위)이면 겹침 {c['oldTotal']} / 시세 못 받음 {nofetch}"
           f" / 녹색선 목록 {doc['greenDate'] or '없음'}, 위험선 목록 {doc['riskDate'] or '없음'}")
 
 

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1796866603 -->
+<!-- BUILD:1796871636 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -155,8 +155,8 @@ tr[data-wk]:hover td{background:#f7f9fc}
 </style>
 </head>
 <body>
-<script src="/i18n.js?v=1796866603"></script>
-<script src="/auth.js?v=1796866603" data-mode="admin"></script>
+<script src="/i18n.js?v=1796871636"></script>
+<script src="/auth.js?v=1796871636" data-mode="admin"></script>
 <div class="admin-wrap">
   <div class="sidebar">
     <div class="sb-logo">
@@ -735,13 +735,19 @@ document.addEventListener('change',function(e){ if(e.target&&e.target.id==='grDa
 
 // ===== 아침 거래량 겹침 (서버 /api/overlap — 관리자 토큰 검증. morning.py 가 쌓은 자료를 보여 주기만 한다) =====
 // "지금 다시 받기"는 누른 시각의 거래량 상위로 같은 계산을 해서 화면에만 보여 준다(저장된 자료는 그대로). 모양은 녹색선 아래 종목 화면 것을 그대로 쓴다.
-var MN=null, MN_DATES=[], MN_LIST='all', MN_MK='all', MN_SORT={k:'volRank',dir:1}, MN_ROWS=[], MN_BUSY=false;
+var MN=null, MN_DATES=[], MN_LIST='all', MN_MK='all', MN_SORT={k:'turn',dir:-1}, MN_ROWS=[], MN_BUSY=false;
 var MN_LIVE='지금 다시 받기';
 // 열: [머리글, 항목 이름(정렬 기준), 모양]
-var MN_COLS=[['거래량 순위','volRank','i'],['종목명','name','mnname'],['시장','market','t'],['현재가','price','n'],['전일 대비 %','chgPct','p'],['거래량','vol','n'],
+// 모양 f2 = 소수 둘째 자리까지(부호 없음), f1 = 천 단위 쉼표 + 소수 첫째 자리까지. 이미 쌓인 날짜에 없는 값은 빈칸(—)
+var MN_COLS=[['회전율 순위','turnRank','i'],['종목명','name','mnname'],['시장','market','t'],['현재가','price','n'],['전일 대비 %','chgPct','p'],
+  ['회전율 %','turn','f2'],['평소 대비 배수','avgMult','f2'],['거래대금(억)','value','f1'],['시가총액(억)','mcap','n'],['거래량 순위','volRank','i'],
   ['겹친 목록','lists','t'],['단기 상태','stateShort','t'],['장기 상태','stateLong','t'],['녹색선까지 %','upPct','p'],['위험선 대비 %','riskDist','p']];
 function mnCell(c,r){
   if(c[2]==='mnname') return /^\d{6}$/.test(r.code)?'<span class="gr-name" data-code="'+esc(r.code)+'" data-name="'+esc(r.name)+'">'+esc(r.name)+'</span>':esc(r.name);   // 누르면 grOpen — 단기 탭으로 열림
+  if(c[2]==='f2'||c[2]==='f1'){
+    var v=r[c[1]]; if(v==null||v==='') return '—';
+    return c[2]==='f2'?Number(v).toFixed(2):Number(v).toLocaleString('ko-KR',{maximumFractionDigits:1});
+  }
   return trCell(c,r);
 }
 async function loadMorning(date){
@@ -811,7 +817,7 @@ document.addEventListener('click',function(e){
   if(e.target.closest('[data-mnlive]')){ mnLive(); return; }
   var l=e.target.closest('[data-mnlist]'); if(l){ MN_LIST=l.getAttribute('data-mnlist'); paintMorning(); return; }
   var m=e.target.closest('[data-mnmk]'); if(m){ MN_MK=m.getAttribute('data-mnmk'); paintMorning(); return; }
-  var s=e.target.closest('[data-mnsort]'); if(s){ var k=s.getAttribute('data-mnsort'); MN_SORT=(MN_SORT.k===k)?{k:k,dir:-MN_SORT.dir}:{k:k,dir:(k==='name'||k==='market'||k==='lists'||k==='stateShort'||k==='stateLong'||k==='volRank')?1:-1}; paintMorning(); return; }
+  var s=e.target.closest('[data-mnsort]'); if(s){ var k=s.getAttribute('data-mnsort'); MN_SORT=(MN_SORT.k===k)?{k:k,dir:-MN_SORT.dir}:{k:k,dir:(k==='name'||k==='market'||k==='lists'||k==='stateShort'||k==='stateLong'||k==='volRank'||k==='turnRank')?1:-1}; paintMorning(); return; }
 });
 document.addEventListener('change',function(e){ if(e.target&&e.target.id==='mnDate'&&e.target.value) loadMorning(e.target.value); });
 
