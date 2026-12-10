@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1796871636 -->
+<!-- BUILD:1796872711 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -155,8 +155,8 @@ tr[data-wk]:hover td{background:#f7f9fc}
 </style>
 </head>
 <body>
-<script src="/i18n.js?v=1796871636"></script>
-<script src="/auth.js?v=1796871636" data-mode="admin"></script>
+<script src="/i18n.js?v=1796872711"></script>
+<script src="/auth.js?v=1796872711" data-mode="admin"></script>
 <div class="admin-wrap">
   <div class="sidebar">
     <div class="sb-logo">
@@ -737,6 +737,24 @@ document.addEventListener('change',function(e){ if(e.target&&e.target.id==='grDa
 // "지금 다시 받기"는 누른 시각의 거래량 상위로 같은 계산을 해서 화면에만 보여 준다(저장된 자료는 그대로). 모양은 녹색선 아래 종목 화면 것을 그대로 쓴다.
 var MN=null, MN_DATES=[], MN_LIST='all', MN_MK='all', MN_SORT={k:'turn',dir:-1}, MN_ROWS=[], MN_BUSY=false;
 var MN_LIVE='지금 다시 받기';
+// 수집 시각(0910 / 1400)마다 따로 쌓인다. 비교 표(MN_STATS)는 morning.py 가 계산해 둔 숫자를 그대로 보여 준다.
+var MN_SLOT='0910', MN_SLOTS=['0910','1400'], MN_STATS=null, MN_SG='전체';
+var MN_METRICS=[['preUp','뽑은 시각에 이미 오른 폭'],['toClose','뽑은 시각 가격 → 그날 종가'],['toHigh','뽑은 시각 가격 → 뽑은 뒤 그날 고가'],['toNOpen','뽑은 시각 가격 → 다음 거래일 시가'],
+  ['toN0910','뽑은 시각 가격 → 다음 거래일 09:10 가격'],['toNHigh','뽑은 시각 가격 → 다음 거래일 고가'],['toNClose','뽑은 시각 가격 → 다음 거래일 종가']];
+function mnPct(v){ return v==null?'—':((v>0?'+':'')+Number(v).toFixed(2)); }
+function mnStatsHtml(){
+  var S=(MN_STATS&&MN_STATS.slots)||{};
+  var g=function(s){ return ((S[s]||{}).groups||{})[MN_SG]||{}; };
+  var h='<div class="card"><div class="card-title">비교 표</div><div class="mfilter">'
+    +['전체','녹색선','위험선'].map(function(b){ return '<button class="trf'+(MN_SG===b?' on':'')+'" data-mnsg="'+b+'">'+b+'</button>'; }).join('')+'</div>'
+    +'<div class="tr-note" style="margin-top:0;margin-bottom:12px">누적 건수 '+MN_SLOTS.map(function(s){ return s+' '+(g(s).n||0); }).join(' / ')+'</div>'
+    +'<div class="tr-wrap"><table><thead><tr><th>값</th>'+MN_SLOTS.map(function(s){ return '<th>'+s+' 건수</th><th>'+s+' 평균</th><th>'+s+' 중앙값</th><th>'+s+' 플러스인 건수</th>'; }).join('')+'</tr></thead><tbody>'
+    +MN_METRICS.map(function(m){
+      return '<tr><td>'+m[1]+'</td>'+MN_SLOTS.map(function(s){ var x=g(s)[m[0]]||{}; return '<td>'+(x.n||0)+'</td><td>'+mnPct(x.mean)+'</td><td>'+mnPct(x.median)+'</td><td>'+(x.plus||0)+'</td>'; }).join('')+'</tr>';
+    }).join('')+'</tbody></table></div>'
+    +'<div class="tr-note">수수료·세금은 빼지 않은 값</div></div>';
+  return h;
+}
 // 열: [머리글, 항목 이름(정렬 기준), 모양]
 // 모양 f2 = 소수 둘째 자리까지(부호 없음), f1 = 천 단위 쉼표 + 소수 첫째 자리까지. 이미 쌓인 날짜에 없는 값은 빈칸(—)
 var MN_COLS=[['회전율 순위','turnRank','i'],['종목명','name','mnname'],['시장','market','t'],['현재가','price','n'],['전일 대비 %','chgPct','p'],
@@ -751,8 +769,8 @@ function mnCell(c,r){
   return trCell(c,r);
 }
 async function loadMorning(date){
-  var r; try{ r=await jcApi('/api/overlap'+(date?'?date='+encodeURIComponent(date):'')); }catch(e){ r=null; }
-  if(r&&r.dates){ MN=r; MN_DATES=r.dates; } else { MN=null; MN_DATES=[]; }
+  var r; try{ r=await jcApi('/api/overlap?slot='+MN_SLOT+(date?'&date='+encodeURIComponent(date):'')); }catch(e){ r=null; }
+  if(r&&r.dates){ MN=r; MN_DATES=r.dates; MN_STATS=r.stats||null; } else { MN=null; MN_DATES=[]; }
   paintMorning();
 }
 async function mnLive(){
@@ -767,11 +785,12 @@ function paintMorning(){
   var box=document.getElementById('mnBody');
   var has=!!(MN&&(MN.live||MN.date)), cn=(MN&&MN.counts)||{};
   var h='<div class="card"><div class="card-title">실제로 받은 시각 '+esc((MN&&MN.fetchedAt)||'—')+'</div>'
-    +'<div class="sbar"><select id="mnDate">'+((MN&&MN.live)?'<option value="" selected>'+MN_LIVE+'</option>':'')
+    +'<div class="sbar"><select id="mnSlot">'+MN_SLOTS.map(function(s){return '<option value="'+s+'"'+(s===MN_SLOT?' selected':'')+'>수집 시각 '+s+'</option>';}).join('')+'</select>'
+    +'<select id="mnDate">'+((MN&&MN.live)?'<option value="" selected>'+MN_LIVE+'</option>':'')
     +MN_DATES.map(function(d){return '<option value="'+esc(d)+'"'+(MN&&!MN.live&&d===MN.date?' selected':'')+'>'+esc(trDay(d))+'</option>';}).join('')+'</select>'
     +'<button class="btn btn-o" data-mnlive="1"'+(MN_BUSY?' disabled':'')+'>'+MN_LIVE+'</button></div>'
     +'<div class="tr-note" style="margin-top:0">녹색선 '+(cn.green||0)+' / 위험선 '+(cn.risk||0)+' / 둘 다 '+(cn.both||0)+'</div></div>';
-  if(!has){ MN_ROWS=[]; box.innerHTML=h+'<div class="card"><div class="mempty">'+TR_NONE+'</div></div>'; return; }
+  if(!has){ MN_ROWS=[]; box.innerHTML=h+'<div class="card"><div class="mempty">'+TR_NONE+'</div></div>'+mnStatsHtml(); return; }
   var rows=(MN.rows||[]).filter(function(r){ return (MN_LIST==='all'||r.lists===MN_LIST)&&(MN_MK==='all'||r.market===MN_MK); });
   var k=MN_SORT.k, dir=MN_SORT.dir;
   rows.sort(function(a,b){
@@ -793,7 +812,7 @@ function paintMorning(){
     }).join('')+'</tr></thead><tbody>'
     +rows.map(function(r){ return '<tr>'+MN_COLS.map(function(c){return '<td>'+mnCell(c,r)+'</td>';}).join('')+'</tr>'; }).join('')+'</tbody></table></div>';
   h+='</div>';
-  box.innerHTML=h;
+  box.innerHTML=h+mnStatsHtml();
 }
 // CSV 내려받기 — 녹색선 아래 종목 내려받기와 같은 방식. 지금 화면에 보이는 줄 그대로.
 function mnCsv(){
@@ -808,18 +827,22 @@ function mnCsv(){
   });
   var blob=new Blob(['﻿'+rows.map(function(r){return r.join(',');}).join('\r\n')],{type:'text/csv;charset=utf-8'});
   var a=document.createElement('a'); a.href=URL.createObjectURL(blob);
-  a.download='morning_'+MN.date+(MN.live?'_'+String(MN.fetchedAt||'').slice(11).replace(/:/g,''):'')+'.csv';
+  a.download='morning_'+MN.date+(MN.live?'':'_'+(MN.slot||MN_SLOT))+(MN.live?'_'+String(MN.fetchedAt||'').slice(11).replace(/:/g,''):'')+'.csv';
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){URL.revokeObjectURL(a.href);},1000);
 }
 document.addEventListener('click',function(e){
   if(!e.target.closest) return;
   if(e.target.closest('[data-mncsv]')){ mnCsv(); return; }
   if(e.target.closest('[data-mnlive]')){ mnLive(); return; }
+  var sg=e.target.closest('[data-mnsg]'); if(sg){ MN_SG=sg.getAttribute('data-mnsg'); paintMorning(); return; }
   var l=e.target.closest('[data-mnlist]'); if(l){ MN_LIST=l.getAttribute('data-mnlist'); paintMorning(); return; }
   var m=e.target.closest('[data-mnmk]'); if(m){ MN_MK=m.getAttribute('data-mnmk'); paintMorning(); return; }
   var s=e.target.closest('[data-mnsort]'); if(s){ var k=s.getAttribute('data-mnsort'); MN_SORT=(MN_SORT.k===k)?{k:k,dir:-MN_SORT.dir}:{k:k,dir:(k==='name'||k==='market'||k==='lists'||k==='stateShort'||k==='stateLong'||k==='volRank'||k==='turnRank')?1:-1}; paintMorning(); return; }
 });
-document.addEventListener('change',function(e){ if(e.target&&e.target.id==='mnDate'&&e.target.value) loadMorning(e.target.value); });
+document.addEventListener('change',function(e){
+  if(e.target&&e.target.id==='mnDate'&&e.target.value) loadMorning(e.target.value);
+  if(e.target&&e.target.id==='mnSlot'){ MN_SLOT=e.target.value; loadMorning(); }
+});
 
 // ===== 작도 도구 =====
 var currentCode='005930';

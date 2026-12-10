@@ -1,21 +1,40 @@
 name: 아침 거래량 겹침 쌓기
 
 # 관리자 화면 "아침 거래량 겹침"용. 결과는 Firestore 에만 쌓고 저장소에는 아무것도 남기지 않는다.
-# GitHub 예약 실행은 늦게 도는 일이 있어서 일찍 두 번 걸어 두고, 스크립트가 09:10(한국)까지 기다렸다가 받는다.
-# 늦게 돌면 도는 즉시 받고(실제로 받은 시각을 저장), 그날 것이 이미 있으면 건너뛴다.
+# 수집은 하루 두 번(09:10 · 14:00). GitHub 예약 실행은 늦게 도는 일이 있어서 시각마다 일찍 두 번 걸어 두고,
+# 스크립트가 그 시각(한국)까지 기다렸다가 받는다. 늦게 돌면 도는 즉시 받고(실제로 받은 시각을 저장), 그날 것이 이미 있으면 건너뛴다.
+# 장 마감 뒤(16:40)에는 받지 않고, 쌓인 종목의 그 뒤 가격만 채우고 비교 표를 다시 계산한다.
 on:
   schedule:
-    # 한국시간 오전 8시 22분 · 8시 47분 (UTC 전날 23:22 · 23:47), 평일
+    # 09:10 수집 — 한국시간 오전 8시 22분 · 8시 47분 (UTC 전날 23:22 · 23:47), 평일
     - cron: '22 23 * * 0-4'
     - cron: '47 23 * * 0-4'
-  workflow_dispatch:   # 수동 실행 버튼 (기다리지 않고 바로 받는다)
+    # 14:00 수집 — 한국시간 오후 1시 12분 · 1시 37분 (UTC 04:12 · 04:37), 평일
+    - cron: '12 4 * * 1-5'
+    - cron: '37 4 * * 1-5'
+    # 그 뒤 가격 채우기 — 한국시간 오후 4시 40분 (UTC 07:40), 평일
+    - cron: '40 7 * * 1-5'
+  workflow_dispatch:   # 수동 실행 버튼
     inputs:
+      slot:
+        description: '수집 시각'
+        type: choice
+        options: ['0910', '1400']
+        default: '0910'
+      wait:
+        description: '수집 시각 전이면 그 시각까지 기다렸다가 받음 (끄면 바로 받음)'
+        type: boolean
+        default: false
       redo:
         description: '오늘 것이 이미 있어도 다시 받아 바꿈'
         type: boolean
         default: false
+      fill:
+        description: '받지 않고 그 뒤 가격만 채우고 비교 표를 다시 계산'
+        type: boolean
+        default: false
 
-# 두 실행이 겹치지 않게 한 줄로 세운다 (뒤의 것은 앞의 것이 끝난 뒤 "이미 있음"으로 건너뜀)
+# 실행이 겹치지 않게 한 줄로 세운다 (뒤의 것은 앞의 것이 끝난 뒤 "이미 있음"으로 건너뜀)
 concurrency:
   group: morning
   cancel-in-progress: false
@@ -23,7 +42,7 @@ concurrency:
 jobs:
   morning:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - name: 코드 가져오기
         uses: actions/checkout@v4
@@ -39,4 +58,25 @@ jobs:
       - name: 아침 거래량 겹침 쌓기
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
-        run: python morning.py ${{ github.event_name == 'schedule' && '--at 0910' || '' }} ${{ inputs.redo && '--redo' || '' }}
+          EVENT: ${{ github.event_name }}
+          CRON: ${{ github.event.schedule }}
+          IN_SLOT: ${{ inputs.slot }}
+          IN_WAIT: ${{ inputs.wait }}
+          IN_REDO: ${{ inputs.redo }}
+          IN_FILL: ${{ inputs.fill }}
+        run: |
+          if [ "$EVENT" = "schedule" ]; then
+            case "$CRON" in
+              "40 7 "*) ARGS="--fill" ;;
+              *" 4 * * 1-5") ARGS="--slot 1400 --wait" ;;
+              *) ARGS="--slot 0910 --wait" ;;
+            esac
+          elif [ "$IN_FILL" = "true" ]; then
+            ARGS="--fill"
+          else
+            ARGS="--slot ${IN_SLOT:-0910}"
+            if [ "$IN_WAIT" = "true" ]; then ARGS="$ARGS --wait"; fi
+            if [ "$IN_REDO" = "true" ]; then ARGS="$ARGS --redo"; fi
+          fi
+          echo "실행: morning.py $ARGS"
+          python morning.py $ARGS

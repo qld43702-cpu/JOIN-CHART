@@ -3,9 +3,18 @@
 JOIN-CHART 아침 거래량 겹침 — 평일 09:10(한국) 에 GitHub Actions 에서 실행. 관리자 화면 "아침 거래량 겹침"이 읽는 자료를 쌓는다.
 
   python morning.py                 지금 것을 Firestore 에 쌓는다 (환경변수 FIREBASE_SERVICE_ACCOUNT_JSON)
-  python morning.py --at 0910       그 시각(한국) 전이면 그 시각까지 기다렸다가 받는다 (예약 실행용. 지났으면 바로 받는다)
+  python morning.py --slot 1400     수집 시각. 0910(기본) 또는 1400 — 하루 두 번 따로 쌓는다
+  python morning.py --wait          수집 시각(한국) 전이면 그 시각까지 기다렸다가 받는다 (예약 실행용. 지났으면 바로 받는다)
   python morning.py --redo          오늘 것이 이미 있어도 다시 받아 바꾼다 (손으로 돌릴 때만)
+  python morning.py --fill          받지 않고, 쌓인 종목의 그 뒤 가격만 채우고 비교 표를 다시 계산한다 (장 마감 뒤 예약 실행용)
   python morning.py --dry 파일.json  Firestore 대신 파일을 읽고 쓴다 (시험용)
+
+그 뒤 가격(매수·매도 규칙 없이 값만 남긴다): 수집 실행 끝과 --fill 실행에서, 끝난 거래일의 값만 채운다. 아직 없는 값은 None.
+  prevClose 그날 전일 종가 · preUp 뽑은 시각에 이미 오른 폭 % · dayOpen 그날 시가 · dayClose 그날 종가 · hiAfter/loAfter 뽑은 시각 이후 그날 고가/저가
+  nOpen · n0910 · nHigh · nLow · nClose 다음 거래일의 시가 · 09:10 가격 · 고가 · 저가 · 종가
+비교 표(morning_meta/stats): 수집 시각별 · 겹친 목록별 누적 건수와 값마다 평균·중앙값·플러스인 건수. 수수료·세금은 빼지 않은 값.
+  실제로 받은 시각이 수집 시각보다 30분 넘게 늦은 날은 뺀다. "둘 다"인 종목은 녹색선·위험선 양쪽에 센다.
+저장: 09:10 = morning_days/{YYYYMMDD}, 14:00 = morning_days/{YYYYMMDD}_1400. 날짜 목록 = morning_meta/dates 의 list / list1400
 
 하는 일
   그 시각의 회전율 상위: 코스피 100 + 코스닥 100. 네이버 목록의 전 종목에서 계산해 고른다.
@@ -39,6 +48,18 @@ AVG_DAYS = 20         # 평소 대비 배수의 기준: 직전 20거래일
 THR_S = 0.10         # 단기(15분봉) 변곡 기준
 OPEN_HM = "0900"
 L_GREEN, L_RISK, L_BOTH = "녹색선", "위험선", "둘 다"
+SLOTS = ("0910", "1400")   # 수집 시각
+LATE_MIN = 30         # 실제로 받은 시각이 수집 시각보다 이만큼(분) 넘게 늦은 날은 비교 표에서 뺀다
+CLOSE_HM = "1540"     # 이 시각(한국) 뒤에야 오늘 일봉을 끝난 봉으로 본다
+GIVE_UP_DAYS = 25     # 이만큼 지난 날짜는 그 뒤 가격을 더 채우지 않는다 (야후 5분봉은 한 달치만 받는다)
+FOLLOW = ('dayOpen', 'dayClose', 'hiAfter', 'loAfter', 'nOpen', 'n0910', 'nHigh', 'nLow', 'nClose')
+# 비교 표의 값: (이름, 견줄 가격 항목).  값 = (그 가격 ÷ 뽑은 시각 가격 − 1) × 100.  preUp 은 저장된 값 그대로
+METRICS = (('preUp', None), ('toClose', 'dayClose'), ('toHigh', 'hiAfter'), ('toNOpen', 'nOpen'), ('toN0910', 'n0910'), ('toNHigh', 'nHigh'), ('toNClose', 'nClose'))
+NOTE = "수수료·세금은 빼지 않은 값"
+
+
+def doc_key(day, slot): return day if slot == "0910" else f"{day}_{slot}"
+def dates_key(slot): return 'list' if slot == "0910" else 'list' + slot
 _KST = T._KST
 
 
@@ -106,6 +127,13 @@ def targets(lists, ldate):
     return top, vrank
 
 
+def set_prev(r, d1, day):
+    """그날 전일 종가(야후 일봉)와 뽑은 시각에 이미 오른 폭 = (뽑은 시각 가격 ÷ 전일 종가 − 1) × 100"""
+    past = [b for b in (d1 or []) if b['d'] < day and b['c'] > 0]
+    if past and r.get('price'):
+        r['prevClose'] = past[-1]['c']; r['preUp'] = round((r['price'] / past[-1]['c'] - 1) * 100, 2)
+
+
 def one(S, it, day, m15, d1, m60, in_green, in_risk):
     """한 종목의 줄. 계산하지 못한 값은 None / ''."""
     price = it['lclose']
@@ -113,8 +141,11 @@ def one(S, it, day, m15, d1, m60, in_green, in_risk):
          'turn': it['turn'], 'turnRank': it['turnRank'], 'value': round(it['lval'] / 1e8, 1), 'mcap': round(it['lcap'] / 1e8),
          'avgMult': avg_mult(it['lval'], d1, day),
          'price': price, 'chgPct': it['chg'], 'lists': L_BOTH if (in_green and in_risk) else (L_GREEN if in_green else L_RISK),
-         'stateShort': '', 'stateLong': '', 'line': None, 'upPct': None, 'risk': None, 'riskDist': None}
+         'stateShort': '', 'stateLong': '', 'line': None, 'upPct': None, 'risk': None, 'riskDist': None,
+         'prevClose': None, 'preUp': None}
+    for k in FOLLOW: r[k] = None                                  # 그 뒤 가격 — 장 마감 뒤 fill 이 채운다
     if not price or price <= 0: return r
+    set_prev(r, d1, day)
     b15 = with_today(m15, day, price, True)
     if b15 and len(b15) >= 15:
         try:
@@ -167,10 +198,94 @@ def collect(read, S=None):
             'counts': counts, 'rows': rows}, nofetch
 
 
+def fill(st, now):
+    """그 뒤 가격 채우기. 아직 다 채우지 않은 문서마다, 끝난 거래일의 값만 채운다. 돌려주는 값: 모든 문서
+    그날: 시가·종가(야후 일봉), 뽑은 시각 이후의 고가·저가(야후 5분봉 — 실제로 받은 시각이 든 5분봉부터)
+    다음 거래일: 시가·고가·저가·종가(야후 일봉), 09:10 가격(야후 5분봉의 09:10 봉 시가)"""
+    docs = st.all('morning_days')
+    todo = sorted((k, d) for k, d in docs.items() if not d.get('filledNext'))
+    if not todo: return docs
+    idx = T.yfetch("^KS11", "3mo", "1d")
+    if not idx:
+        print("코스피 지수를 받지 못해 그 뒤 가격은 이번에 채우지 않음"); return docs
+    today = now.strftime("%Y%m%d"); closed = now.strftime("%H%M") >= CLOSE_HM
+    cal = [b['d'] for b in idx]
+    ended = {d for d in cal if d < today or (d == today and closed)}
+    old = (now - _dt.timedelta(days=GIVE_UP_DAYS)).strftime("%Y%m%d")
+    for k, d in todo:
+        day = d['date']; nxt = next((x for x in cal if x > day), None)
+        can_day = day in ended and not d.get('filledDay')
+        can_next = bool(nxt) and nxt in ended
+        if day < old and not (can_day or can_next):
+            d['filledNext'] = True; st.put('morning_days', k, d); continue
+        if not (can_day or can_next): continue
+        hm = (d.get('fetchedAt') or '')[11:16].replace(":", "")
+        t0 = (hm[:2] + f"{int(hm[2:]) // 5 * 5:02d}" + "00") if len(hm) == 4 and hm.isdigit() else "090000"
+
+        def job(r):
+            t = r['code'] + T.suffix(r['market'])
+            return r, T.yfetch(t, "3mo", "1d"), T.yfetch(t, "1mo", "5m")
+        miss = 0
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            for r, d1, m5 in ex.map(job, d.get('rows') or []):
+                if d1 is None or m5 is None: miss += 1
+                bd = {b['d']: b for b in (d1 or [])}
+                if r.get('prevClose') is None: set_prev(r, d1, day)
+                if can_day:
+                    b = bd.get(day)
+                    if b: r['dayOpen'] = b['o']; r['dayClose'] = b['c']
+                    aft = [x for x in (m5 or []) if x['d'] == day and x['t'] >= t0]
+                    if aft:
+                        # 5분봉에는 마감 동시호가 체결이 빠지는 일이 있어 그날 종가도 같이 견준다
+                        ends = [b['c']] if b else []
+                        r['hiAfter'] = max([x['h'] for x in aft] + ends); r['loAfter'] = min([x['l'] for x in aft] + ends)
+                if can_next:
+                    b = bd.get(nxt)
+                    if b: r['nOpen'] = b['o']; r['nHigh'] = b['h']; r['nLow'] = b['l']; r['nClose'] = b['c']
+                    n = [x for x in (m5 or []) if x['d'] == nxt and "091000" <= x['t'] < "093000"]
+                    if n: r['n0910'] = n[0]['o']
+        ok = miss == 0 or day < old                               # 못 받은 종목이 있으면 다음 실행에서 다시 채운다
+        if can_day and ok: d['filledDay'] = True
+        if can_next and ok: d['filledNext'] = True; d['nextDate'] = nxt
+        st.put('morning_days', k, d)
+        print(f"그 뒤 가격 {day} {d.get('slot') or '0910'}: 그날 값 {'채움' if can_day else '—'} / 다음 거래일 값 {'채움' if can_next else '—'} / 시세 못 받음 {miss}", flush=True)
+    return docs
+
+
+def is_late(d):
+    """실제로 받은 시각이 수집 시각보다 LATE_MIN 분 넘게 늦었거나 일렀나"""
+    slot = d.get('slot') or '0910'; hm = (d.get('fetchedAt') or '')[11:16]
+    if len(hm) != 5: return True
+    gap = int(hm[:2]) * 60 + int(hm[3:]) - (int(slot[:2]) * 60 + int(slot[2:]))
+    return gap < 0 or gap > LATE_MIN
+
+
+def build_stats(docs):
+    """비교 표: 수집 시각별 · 겹친 목록별 누적 건수와, 값마다 값이 있는 건수·평균·중앙값·플러스인 건수. 숫자만 낸다."""
+    import statistics
+    out = {}
+    for slot in SLOTS:
+        ds = [d for d in docs.values() if (d.get('slot') or '0910') == slot and not is_late(d)]
+        groups = {}
+        for name, ok in (('전체', (L_GREEN, L_RISK, L_BOTH)), (L_GREEN, (L_GREEN, L_BOTH)), (L_RISK, (L_RISK, L_BOTH))):
+            rows = [r for d in ds for r in (d.get('rows') or []) if r.get('lists') in ok and r.get('price')]
+            g = {'n': len(rows)}
+            for key, src in METRICS:
+                if src is None: v = [r['preUp'] for r in rows if r.get('preUp') is not None]
+                else: v = [(r[src] / r['price'] - 1) * 100 for r in rows if r.get(src)]
+                g[key] = {'n': len(v), 'mean': round(sum(v) / len(v), 2) if v else None,
+                          'median': round(statistics.median(v), 2) if v else None, 'plus': sum(1 for x in v if x > 0)}
+            groups[name] = g
+        out[slot] = {'days': len(ds), 'groups': groups}
+    return out
+
+
 def main():
     a = sys.argv[1:]
     dry = a[a.index("--dry") + 1] if "--dry" in a else None
-    at = a[a.index("--at") + 1] if "--at" in a and a.index("--at") + 1 < len(a) else ''
+    slot = a[a.index("--slot") + 1] if "--slot" in a and a.index("--slot") + 1 < len(a) else ''
+    if slot not in SLOTS: slot = SLOTS[0]
+    at = slot if "--wait" in a else ''
     redo = "--redo" in a
 
     st = T.FileStore(dry) if dry else T.FireStore()
@@ -180,10 +295,19 @@ def main():
             s = st.db.collection(c).document(k).get()
             return s.to_dict() if s.exists else None
 
+    def after():                                                  # 그 뒤 가격 채우기 + 비교 표 다시 계산
+        now = _dt.datetime.now(_KST)
+        stats = build_stats(fill(st, now))
+        st.put('morning_meta', 'stats', {'updatedAt': now.strftime("%Y-%m-%d %H:%M"), 'slots': stats, 'note': NOTE})
+        print("비교 표: " + " / ".join(f"{s} {stats[s]['days']}일 {stats[s]['groups']['전체']['n']}건" for s in SLOTS), flush=True)
+
+    if "--fill" in a:
+        after(); st.close(); return
+
     today = _dt.datetime.now(_KST).strftime("%Y%m%d")
-    dates = (read('morning_meta', 'dates') or {}).get('list') or []
+    dates = (read('morning_meta', 'dates') or {}).get(dates_key(slot)) or []
     if today in dates and not redo:
-        print(f"{today} 자료가 이미 있음 — 건너뜀"); return
+        print(f"{today} {slot} 자료가 이미 있음 — 건너뜀"); return
 
     if len(at) == 4 and at.isdigit():                             # 그 시각까지 기다린다 (예약 실행은 일찍 시작해 여기서 시각을 맞춘다)
         now = _dt.datetime.now(_KST)
@@ -206,14 +330,17 @@ def main():
     if nofetch > max(1, c['total'] * 0.2):
         raise SystemExit(f"시세를 받지 못한 종목 {nofetch}개 / 겹친 종목 {c['total']}개 — 저장하지 않고 끝냄")
 
-    st.put('morning_days', today, doc)
-    dates = sorted(set(dates + [today]))
-    st.put('morning_meta', 'dates', {'list': dates})
+    doc['slot'] = slot
+    st.put('morning_days', doc_key(today, slot), doc)
+    meta = read('morning_meta', 'dates') or {}
+    meta[dates_key(slot)] = dates = sorted(set(dates + [today]))
+    st.put('morning_meta', 'dates', meta)
     st.put('morning_meta', 'state', {'updatedAt': doc['fetchedAt'], 'lastDate': dates[-1]})
-    st.close()
-    print(f"{today} 저장: 받은 시각 {doc['fetchedAt'][11:]} / 회전율 상위 {c['target']} / 겹침 {c['total']}"
+    print(f"{today} {slot} 저장: 받은 시각 {doc['fetchedAt'][11:]} / 회전율 상위 {c['target']} / 겹침 {c['total']}"
           f" (녹색선 {c['green']}, 위험선 {c['risk']}, 둘 다 {c['both']}) / 예전 기준(거래량 상위)이면 겹침 {c['oldTotal']} / 시세 못 받음 {nofetch}"
-          f" / 녹색선 목록 {doc['greenDate'] or '없음'}, 위험선 목록 {doc['riskDate'] or '없음'}")
+          f" / 녹색선 목록 {doc['greenDate'] or '없음'}, 위험선 목록 {doc['riskDate'] or '없음'}", flush=True)
+    after()
+    st.close()
 
 
 if __name__ == "__main__":
