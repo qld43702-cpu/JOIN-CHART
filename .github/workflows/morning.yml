@@ -1,0 +1,42 @@
+name: 아침 거래량 겹침 쌓기
+
+# 관리자 화면 "아침 거래량 겹침"용. 결과는 Firestore 에만 쌓고 저장소에는 아무것도 남기지 않는다.
+# GitHub 예약 실행은 늦게 도는 일이 있어서 일찍 두 번 걸어 두고, 스크립트가 09:10(한국)까지 기다렸다가 받는다.
+# 늦게 돌면 도는 즉시 받고(실제로 받은 시각을 저장), 그날 것이 이미 있으면 건너뛴다.
+on:
+  schedule:
+    # 한국시간 오전 8시 22분 · 8시 47분 (UTC 전날 23:22 · 23:47), 평일
+    - cron: '22 23 * * 0-4'
+    - cron: '47 23 * * 0-4'
+  workflow_dispatch:   # 수동 실행 버튼 (기다리지 않고 바로 받는다)
+    inputs:
+      redo:
+        description: '오늘 것이 이미 있어도 다시 받아 바꿈'
+        type: boolean
+        default: false
+
+# 두 실행이 겹치지 않게 한 줄로 세운다 (뒤의 것은 앞의 것이 끝난 뒤 "이미 있음"으로 건너뜀)
+concurrency:
+  group: morning
+  cancel-in-progress: false
+
+jobs:
+  morning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: 코드 가져오기
+        uses: actions/checkout@v4
+
+      - name: 파이썬 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 라이브러리 설치
+        run: pip install -q firebase-admin
+
+      - name: 아침 거래량 겹침 쌓기
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: python morning.py ${{ github.event_name == 'schedule' && '--at 0910' || '' }} ${{ inputs.redo && '--redo' || '' }}

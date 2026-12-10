@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1796166874 -->
+<!-- BUILD:1796866603 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -155,8 +155,8 @@ tr[data-wk]:hover td{background:#f7f9fc}
 </style>
 </head>
 <body>
-<script src="/i18n.js?v=1796166874"></script>
-<script src="/auth.js?v=1796166874" data-mode="admin"></script>
+<script src="/i18n.js?v=1796866603"></script>
+<script src="/auth.js?v=1796866603" data-mode="admin"></script>
 <div class="admin-wrap">
   <div class="sidebar">
     <div class="sb-logo">
@@ -169,6 +169,7 @@ tr[data-wk]:hover td{background:#f7f9fc}
       <div class="sb-item" onclick="showPage('drawing',this)">✏️ 작도 도구</div>
       <div class="sb-item" onclick="showPage('track',this)">📋 추적 리포트</div>
       <div class="sb-item" onclick="showPage('green',this)">📉 녹색선 아래 종목</div>
+      <div class="sb-item" onclick="showPage('morning',this)">🌅 아침 거래량 겹침</div>
     </div>
   </div>
 
@@ -220,6 +221,7 @@ tr[data-wk]:hover td{background:#f7f9fc}
     <!-- 추적 리포트 (보여 주기만 한다) -->
     <div class="page" id="page-track"><div id="trBody"></div></div>
     <div class="page" id="page-green"><div id="grBody"></div></div>
+    <div class="page" id="page-morning"><div id="mnBody"></div></div>
 
     <!-- 작도 도구 (방송용) -->
     <div class="page drawing-page" id="page-drawing">
@@ -273,11 +275,12 @@ function showPage(id, el) {
   document.getElementById('page-'+id).classList.add('on');
   el.classList.add('on');
   if(window.fitTables) fitTables();   // 방금 보이게 된 표를 화면 너비에 맞춤
-  var titles={dashboard:'대시보드',members:'회원 관리',drawing:'작도 도구',track:'추적 리포트',green:'녹색선 아래 종목'};
+  var titles={dashboard:'대시보드',members:'회원 관리',drawing:'작도 도구',track:'추적 리포트',green:'녹색선 아래 종목',morning:'아침 거래량 겹침'};
   document.getElementById('page-title').textContent=titles[id]||id;
   if(id==='drawing') setTimeout(initCanvas,100);
   if(id==='track') loadTrack();
   if(id==='green') loadGreen();
+  if(id==='morning') loadMorning();
 }
 
 // ===== 회원 관리 (서버 /api/admin — 관리자 토큰 검증, 프론트에서 Firestore 직접 쓰지 않음) =====
@@ -729,6 +732,88 @@ document.addEventListener('click',function(e){
   var g=e.target.closest('.gr-name'); if(g){ grOpen(g.getAttribute('data-code'),g.getAttribute('data-name')); return; }
 });
 document.addEventListener('change',function(e){ if(e.target&&e.target.id==='grDate') loadGreen(e.target.value); });
+
+// ===== 아침 거래량 겹침 (서버 /api/overlap — 관리자 토큰 검증. morning.py 가 쌓은 자료를 보여 주기만 한다) =====
+// "지금 다시 받기"는 누른 시각의 거래량 상위로 같은 계산을 해서 화면에만 보여 준다(저장된 자료는 그대로). 모양은 녹색선 아래 종목 화면 것을 그대로 쓴다.
+var MN=null, MN_DATES=[], MN_LIST='all', MN_MK='all', MN_SORT={k:'volRank',dir:1}, MN_ROWS=[], MN_BUSY=false;
+var MN_LIVE='지금 다시 받기';
+// 열: [머리글, 항목 이름(정렬 기준), 모양]
+var MN_COLS=[['거래량 순위','volRank','i'],['종목명','name','mnname'],['시장','market','t'],['현재가','price','n'],['전일 대비 %','chgPct','p'],['거래량','vol','n'],
+  ['겹친 목록','lists','t'],['단기 상태','stateShort','t'],['장기 상태','stateLong','t'],['녹색선까지 %','upPct','p'],['위험선 대비 %','riskDist','p']];
+function mnCell(c,r){
+  if(c[2]==='mnname') return /^\d{6}$/.test(r.code)?'<span class="gr-name" data-code="'+esc(r.code)+'" data-name="'+esc(r.name)+'">'+esc(r.name)+'</span>':esc(r.name);   // 누르면 grOpen — 단기 탭으로 열림
+  return trCell(c,r);
+}
+async function loadMorning(date){
+  var r; try{ r=await jcApi('/api/overlap'+(date?'?date='+encodeURIComponent(date):'')); }catch(e){ r=null; }
+  if(r&&r.dates){ MN=r; MN_DATES=r.dates; } else { MN=null; MN_DATES=[]; }
+  paintMorning();
+}
+async function mnLive(){
+  if(MN_BUSY) return;
+  MN_BUSY=true; paintMorning();
+  var r; try{ r=await jcApi('/api/overlap?live=1'); }catch(e){ r=null; }
+  MN_BUSY=false;
+  if(r&&r.live&&r.rows) MN=r; else toast(FAIL,true);
+  paintMorning();
+}
+function paintMorning(){
+  var box=document.getElementById('mnBody');
+  var has=!!(MN&&(MN.live||MN.date)), cn=(MN&&MN.counts)||{};
+  var h='<div class="card"><div class="card-title">실제로 받은 시각 '+esc((MN&&MN.fetchedAt)||'—')+'</div>'
+    +'<div class="sbar"><select id="mnDate">'+((MN&&MN.live)?'<option value="" selected>'+MN_LIVE+'</option>':'')
+    +MN_DATES.map(function(d){return '<option value="'+esc(d)+'"'+(MN&&!MN.live&&d===MN.date?' selected':'')+'>'+esc(trDay(d))+'</option>';}).join('')+'</select>'
+    +'<button class="btn btn-o" data-mnlive="1"'+(MN_BUSY?' disabled':'')+'>'+MN_LIVE+'</button></div>'
+    +'<div class="tr-note" style="margin-top:0">녹색선 '+(cn.green||0)+' / 위험선 '+(cn.risk||0)+' / 둘 다 '+(cn.both||0)+'</div></div>';
+  if(!has){ MN_ROWS=[]; box.innerHTML=h+'<div class="card"><div class="mempty">'+TR_NONE+'</div></div>'; return; }
+  var rows=(MN.rows||[]).filter(function(r){ return (MN_LIST==='all'||r.lists===MN_LIST)&&(MN_MK==='all'||r.market===MN_MK); });
+  var k=MN_SORT.k, dir=MN_SORT.dir;
+  rows.sort(function(a,b){
+    var x=a[k], y=b[k];
+    if(x===''||x==null) x=null; if(y===''||y==null) y=null;
+    if(x==null&&y==null) return 0; if(x==null) return 1; if(y==null) return -1;      // 값이 없는 줄은 맨 뒤
+    if(typeof x==='number'&&typeof y==='number') return (x-y)*dir;
+    return String(x).localeCompare(String(y),'ko')*dir;
+  });
+  MN_ROWS=rows;
+  h+='<div class="card"><div class="mfilter">'
+    +[['all','전체'],['녹색선','녹색선'],['위험선','위험선'],['둘 다','둘 다']].map(function(b){ return '<button class="trf'+(MN_LIST===b[0]?' on':'')+'" data-mnlist="'+b[0]+'">'+b[1]+'</button>'; }).join('')+'</div>'
+    +'<div class="mfilter">'
+    +[['all','전체'],['코스피','코스피'],['코스닥','코스닥']].map(function(b){ return '<button class="trf'+(MN_MK===b[0]?' on':'')+'" data-mnmk="'+b[0]+'">'+b[1]+'</button>'; }).join('')+'</div>'
+    +'<div class="card-title"><span>'+esc(MN.live?MN_LIVE:trDay(MN.date))+'</span><button class="btn btn-o" data-mncsv="1">CSV 내려받기</button></div>';
+  if(!rows.length) h+='<div class="mempty">'+TR_NONE+'</div>';
+  else h+='<div class="tr-wrap"><table><thead><tr>'+MN_COLS.map(function(c){
+      return '<th class="gr-th" data-mnsort="'+c[1]+'">'+c[0]+(MN_SORT.k===c[1]?(MN_SORT.dir>0?' ▲':' ▼'):'')+'</th>';
+    }).join('')+'</tr></thead><tbody>'
+    +rows.map(function(r){ return '<tr>'+MN_COLS.map(function(c){return '<td>'+mnCell(c,r)+'</td>';}).join('')+'</tr>'; }).join('')+'</tbody></table></div>';
+  h+='</div>';
+  box.innerHTML=h;
+}
+// CSV 내려받기 — 녹색선 아래 종목 내려받기와 같은 방식. 지금 화면에 보이는 줄 그대로.
+function mnCsv(){
+  if(!MN) return;
+  var rows=[MN_COLS.map(function(c){return csvCell(c[0]);}).concat([csvCell('종목코드'),csvCell('실제로 받은 시각')])];
+  MN_ROWS.forEach(function(r){
+    rows.push(MN_COLS.map(function(c){
+      var v=r[c[1]];
+      if(v==null) return '';
+      return (typeof v==='number')?v:csvCell(v);
+    }).concat([csvCell(r.code,true),csvCell(MN.fetchedAt||'')]));
+  });
+  var blob=new Blob(['﻿'+rows.map(function(r){return r.join(',');}).join('\r\n')],{type:'text/csv;charset=utf-8'});
+  var a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='morning_'+MN.date+(MN.live?'_'+String(MN.fetchedAt||'').slice(11).replace(/:/g,''):'')+'.csv';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){URL.revokeObjectURL(a.href);},1000);
+}
+document.addEventListener('click',function(e){
+  if(!e.target.closest) return;
+  if(e.target.closest('[data-mncsv]')){ mnCsv(); return; }
+  if(e.target.closest('[data-mnlive]')){ mnLive(); return; }
+  var l=e.target.closest('[data-mnlist]'); if(l){ MN_LIST=l.getAttribute('data-mnlist'); paintMorning(); return; }
+  var m=e.target.closest('[data-mnmk]'); if(m){ MN_MK=m.getAttribute('data-mnmk'); paintMorning(); return; }
+  var s=e.target.closest('[data-mnsort]'); if(s){ var k=s.getAttribute('data-mnsort'); MN_SORT=(MN_SORT.k===k)?{k:k,dir:-MN_SORT.dir}:{k:k,dir:(k==='name'||k==='market'||k==='lists'||k==='stateShort'||k==='stateLong'||k==='volRank')?1:-1}; paintMorning(); return; }
+});
+document.addEventListener('change',function(e){ if(e.target&&e.target.id==='mnDate'&&e.target.value) loadMorning(e.target.value); });
 
 // ===== 작도 도구 =====
 var currentCode='005930';
