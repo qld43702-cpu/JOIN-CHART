@@ -36,10 +36,3 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
           GREEN_DATE: ${{ inputs.date }}
         run: python green.py --date "$GREEN_DATE" ${{ inputs.redo && '--redo' || '' }}
-
-      # 관리자 화면 "2일선 하향 조건 (일봉)"용. 위 단계(녹색선 저장)가 끝난 뒤에 돈다 — 겹침 값이 그날 녹색선 목록을 읽는다.
-      - name: 2일선 하향 조건 (일봉) 쌓기
-        env:
-          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
-          GREEN_DATE: ${{ inputs.date }}
-        run: python m2down.py --date "$GREEN_DATE" ${{ inputs.redo && '--redo' || '' }}

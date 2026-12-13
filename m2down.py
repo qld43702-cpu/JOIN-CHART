@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-JOIN-CHART 2일선 하향 조건 (일봉) — 매일 한 번, green.py 저장이 끝난 뒤 GitHub Actions(green.yml) 에서 실행.
+JOIN-CHART 2일선 하향 조건 (일봉) — 평일 저녁 8시 10분, GitHub Actions(m2down.yml) 에서 실행 (green.py 저장이 끝난 뒤).
 관리자 화면 "2일선 하향 조건 (일봉)"이 읽는 자료를 쌓는다.
 
   python m2down.py                    가장 최근에 끝난 거래일 것을 Firestore 에 쌓는다 (환경변수 FIREBASE_SERVICE_ACCOUNT_JSON)
@@ -15,7 +15,8 @@ JOIN-CHART 2일선 하향 조건 (일봉) — 매일 한 번, green.py 저장이
 
 대상: green.py 가 네 조건을 걸기 전에 훑는 범위와 같다 — 코스피·코스닥 각각 그날 거래량 상위 100종목(ETF·ETN·스팩·우선주·상장 펀드 제외).
       고르는 방법도 green.py 와 같다(당일은 네이버 목록의 그날 거래량, 지난 날짜는 야후 일봉 거래량). green.py 의 함수를 그대로 불러 쓴다(그 파일은 고치지 않음).
-일봉: 야후(green.py · track.py 가 쓰는 T.yfetch). 일봉을 못 받았거나 그날 봉이 없는 종목은 건너뛰고 건수만 센다.
+일봉: 네이버 일봉(track.py 가 쓰는 주소). 저장하는 종가도 네이버 값. 일봉을 못 받았거나 그날 봉이 없는 종목은 건너뛰고 건수만 센다.
+      네이버 일봉은 저녁 8시까지 값이 바뀌므로 당일 것은 저녁 8시 뒤에만 쌓는다.
 겹침: 같은 날짜의 green_days 문서에서 기본 조건(base)인 종목이면 True, 아니면 False. 그날 green_days 문서가 없으면 None(값 없음).
 저장(Firestore): m2down_days/{YYYYMMDD} / m2down_meta/dates · state.  "해당"인 종목만 줄로 쌓는다.
 기록(log)에는 건수만 찍는다 — 종목명·종목코드는 찍지 않는다.
@@ -40,6 +41,22 @@ def signal_days(bars, day):
     m2 = [None] + [(b[i]['c'] + b[i - 1]['c']) / 2 for i in range(1, len(b))]
     hits = [b[i]['d'] for i in range(max(2, len(b) - WINDOW), len(b)) if b[i]['h'] >= b[i - 1]['h'] and m2[i] < m2[i - 1]]
     return float(b[-1]['c']), hits
+
+
+def naver_day(code, day):
+    """네이버 일봉 (track.py 가 쓰는 주소). day 까지의 봉만. 못 받으면 None"""
+    d0 = (_dt.datetime.strptime(day, "%Y%m%d") - _dt.timedelta(days=90)).strftime("%Y%m%d")
+    d2 = (_dt.datetime.strptime(day, "%Y%m%d") + _dt.timedelta(days=1)).strftime("%Y%m%d")
+    j = T._get_json(f"https://api.stock.naver.com/chart/domestic/item/{code}/day?startDateTime={d0}0000&endDateTime={d2}0000")
+    if not isinstance(j, list): return None
+    out = []
+    for k in j:
+        try:
+            if not isinstance(k, dict) or not k.get('localDate') or k['localDate'] > day: continue
+            out.append({'d': k['localDate'], 'o': float(k['openPrice']), 'h': float(k['highPrice']), 'l': float(k['lowPrice']), 'c': float(k['closePrice'])})
+        except Exception: continue
+    out.sort(key=lambda x: x['d'])
+    return out or None
 
 
 def targets(day):
@@ -81,8 +98,8 @@ def main():
 
     items, day, live = targets(day)
     nowk = _dt.datetime.now(_KST)
-    if live and day == nowk.strftime("%Y%m%d") and nowk.strftime("%H%M") < "1540":
-        print(f"장중이라 {day} 자료가 아직 끝나지 않음 — 저장하지 않고 끝냄"); return
+    if live and day == nowk.strftime("%Y%m%d") and nowk.strftime("%H%M") < "2000":
+        print(f"네이버 일봉이 저녁 8시까지 바뀌어 {day} 자료가 아직 끝나지 않음 — 저장하지 않고 끝냄"); return
 
     st = T.FileStore(dry) if dry else T.FireStore()
     if dry: read = lambda c, k: st.data.get(c, {}).get(k)
@@ -97,7 +114,7 @@ def main():
     gdoc = read('green_days', day)                               # 같은 날짜의 녹색선 아래 종목 (없으면 겹침은 값 없음)
     gset = {r.get('code') for r in (gdoc.get('rows') or []) if r.get('base')} if gdoc else None
 
-    def job(it): return it, T.yfetch(it['code'] + T.suffix(it['market']), "3mo", "1d")
+    def job(it): return it, naver_day(it['code'], day)
     rows = []; nofetch = 0; nobar = 0; got = 0
     with ThreadPoolExecutor(max_workers=4) as ex:
         for it, d1 in ex.map(job, items):
