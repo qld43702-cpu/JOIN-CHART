@@ -1,0 +1,131 @@
+# -*- coding: utf-8 -*-
+"""
+JOIN-CHART 2일선 하향 조건 (일봉) — 매일 한 번, green.py 저장이 끝난 뒤 GitHub Actions(green.yml) 에서 실행.
+관리자 화면 "2일선 하향 조건 (일봉)"이 읽는 자료를 쌓는다.
+
+  python m2down.py                    가장 최근에 끝난 거래일 것을 Firestore 에 쌓는다 (환경변수 FIREBASE_SERVICE_ACCOUNT_JSON)
+  python m2down.py --date YYYYMMDD    지난 날짜 것을 쌓는다
+  python m2down.py --redo             그 날짜 것이 이미 있어도 다시 계산해 바꾼다 (손으로 돌릴 때만)
+  python m2down.py --dry 파일.json     Firestore 대신 파일을 읽고 쓴다 (시험용)
+
+조건 (일봉)
+  m2[i] = (c[i] + c[i-1]) / 2
+  신호 봉: h[i] >= h[i-1] 이고 m2[i] < m2[i-1]
+  뽑는 날을 포함한 최근 10거래일 안에 신호 봉이 한 번이라도 있으면 "해당".
+
+대상: green.py 가 네 조건을 걸기 전에 훑는 범위와 같다 — 코스피·코스닥 각각 그날 거래량 상위 100종목(ETF·ETN·스팩·우선주·상장 펀드 제외).
+      고르는 방법도 green.py 와 같다(당일은 네이버 목록의 그날 거래량, 지난 날짜는 야후 일봉 거래량). green.py 의 함수를 그대로 불러 쓴다(그 파일은 고치지 않음).
+일봉: 야후(green.py · track.py 가 쓰는 T.yfetch). 일봉을 못 받았거나 그날 봉이 없는 종목은 건너뛰고 건수만 센다.
+겹침: 같은 날짜의 green_days 문서에서 기본 조건(base)인 종목이면 True, 아니면 False. 그날 green_days 문서가 없으면 None(값 없음).
+저장(Firestore): m2down_days/{YYYYMMDD} / m2down_meta/dates · state.  "해당"인 종목만 줄로 쌓는다.
+기록(log)에는 건수만 찍는다 — 종목명·종목코드는 찍지 않는다.
+"""
+import sys, re, time
+import collections
+import datetime as _dt
+from concurrent.futures import ThreadPoolExecutor
+
+import track as T
+import green as G
+
+TOPN = G.TOPN         # 시장마다 거래량 상위 100
+WINDOW = 10           # 뽑는 날 포함 최근 10거래일
+_KST = T._KST
+
+
+def signal_days(bars, day):
+    """일봉 → (그날 종가, 최근 10거래일 안의 신호 봉 날짜들). 그날 봉이 없으면 None"""
+    b = [x for x in (bars or []) if x['d'] <= day]
+    if len(b) < 3 or b[-1]['d'] != day: return None
+    m2 = [None] + [(b[i]['c'] + b[i - 1]['c']) / 2 for i in range(1, len(b))]
+    hits = [b[i]['d'] for i in range(max(2, len(b) - WINDOW), len(b)) if b[i]['h'] >= b[i - 1]['h'] and m2[i] < m2[i - 1]]
+    return float(b[-1]['c']), hits
+
+
+def targets(day):
+    """green.py main 과 같은 방법으로 고른 대상 (그날 거래량 상위 코스피 100 + 코스닥 100). 돌려주는 값: (대상, 날짜, 당일 계산인가)"""
+    lists = {}
+    for mk in ("코스피", "코스닥"):
+        lists[mk], _ = G.naver_all(mk)
+    ldate = collections.Counter(x['ldate'] for mk in lists for x in lists[mk] if x['ldate']).most_common(1)[0][0]
+    live = day is None or day == ldate
+    if day is None: day = ldate
+    uni = [x for mk in lists for x in lists[mk] if G.keep(x)]
+    if live:
+        for x in uni: x['vol'] = x['lvol'] if x['ldate'] == day else None
+    else:
+        with ThreadPoolExecutor(max_workers=12) as ex:
+            vols = list(ex.map(lambda x: G.yahoo_vol(x['code'] + T.suffix(x['market']), day), uni))
+        for _ in range(2):
+            bad = [i for i, v in enumerate(vols) if v == "ERR"]
+            if not bad: break
+            time.sleep(5)
+            for i in bad: vols[i] = G.yahoo_vol(uni[i]['code'] + T.suffix(uni[i]['market']), day)
+        nbad = sum(1 for v in vols if v == "ERR")
+        if nbad > len(uni) * 0.02: raise SystemExit(f"거래량을 받지 못한 종목 {nbad}개 — 저장하지 않고 끝냄")
+        for x, v in zip(uni, vols): x['vol'] = None if v == "ERR" else v
+    items = []
+    for mk in ("코스피", "코스닥"):
+        sub = sorted([x for x in uni if x['market'] == mk and x['vol']], key=lambda x: -x['vol'])
+        if len(sub) < TOPN: raise SystemExit(f"{mk} 거래량 있는 종목 {len(sub)}개 — 저장하지 않고 끝냄")
+        items += sub[:TOPN]
+    return items, day, live
+
+
+def main():
+    a = sys.argv[1:]
+    dry = a[a.index("--dry") + 1] if "--dry" in a else None
+    day = a[a.index("--date") + 1] if "--date" in a and a.index("--date") + 1 < len(a) else ''
+    day = day if re.fullmatch(r"\d{8}", day or '') else None
+    redo = "--redo" in a
+
+    items, day, live = targets(day)
+    nowk = _dt.datetime.now(_KST)
+    if live and day == nowk.strftime("%Y%m%d") and nowk.strftime("%H%M") < "1540":
+        print(f"장중이라 {day} 자료가 아직 끝나지 않음 — 저장하지 않고 끝냄"); return
+
+    st = T.FileStore(dry) if dry else T.FireStore()
+    if dry: read = lambda c, k: st.data.get(c, {}).get(k)
+    else:
+        def read(c, k):
+            s = st.db.collection(c).document(k).get()
+            return s.to_dict() if s.exists else None
+    dates = (read('m2down_meta', 'dates') or {}).get('list') or []
+    if day in dates and not redo:
+        print(f"{day} 자료가 이미 있음 — 건너뜀"); return
+
+    gdoc = read('green_days', day)                               # 같은 날짜의 녹색선 아래 종목 (없으면 겹침은 값 없음)
+    gset = {r.get('code') for r in (gdoc.get('rows') or []) if r.get('base')} if gdoc else None
+
+    def job(it): return it, T.yfetch(it['code'] + T.suffix(it['market']), "3mo", "1d")
+    rows = []; nofetch = 0; nobar = 0; got = 0
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for it, d1 in ex.map(job, items):
+            if not d1: nofetch += 1; continue
+            r = signal_days(d1, day)
+            if r is None: nobar += 1; continue
+            got += 1
+            close, hits = r
+            if not hits: continue
+            rows.append({'code': it['code'], 'name': it['name'], 'market': it['market'], 'close': close,
+                         'lastSignal': hits[-1], 'count': len(hits),
+                         'overlap': None if gset is None else (it['code'] in gset)})
+    if got < len(items) * 0.8:
+        raise SystemExit(f"일봉을 받지 못한 종목 {nofetch}개, 그날 봉이 없는 종목 {nobar}개 / 대상 {len(items)}개 — 저장하지 않고 끝냄")
+
+    rows.sort(key=lambda r: (r['lastSignal'], r['count']), reverse=True)      # 최근 신호 날짜가 가까운 순, 같으면 신호 횟수 많은 순
+    now = nowk.strftime("%Y-%m-%d %H:%M")
+    counts = {'target': len(items), 'checked': got, 'noFetch': nofetch, 'noBar': nobar, 'hit': len(rows),
+              'overlap': None if gset is None else sum(1 for r in rows if r['overlap']),
+              'volSrc': '네이버' if live else '야후'}
+    st.put('m2down_days', day, {'date': day, 'updatedAt': now, 'greenSaved': gset is not None, 'counts': counts, 'rows': rows})
+    dates = sorted(set(dates + [day]))
+    st.put('m2down_meta', 'dates', {'list': dates})
+    st.put('m2down_meta', 'state', {'updatedAt': now, 'lastDate': dates[-1]})
+    st.close()
+    ov = "값 없음(그날 녹색선 목록 없음)" if gset is None else str(counts['overlap'])
+    print(f"{day} 저장: 대상 {len(items)} / 일봉 확인 {got} / 일봉 못 받음 {nofetch} / 그날 봉 없음 {nobar} / 해당 {len(rows)} / 겹침 {ov}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
