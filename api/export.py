@@ -1,0 +1,107 @@
+# ============================================================
+#  분석 자료 내보내기 — 읽기 전용. 관리자 로그인 대신 열쇠(환경변수 EXPORT_TOKEN)로만 연다.
+#  GET /api/export?kind=track|green|morning&from=YYYY-MM-DD&to=YYYY-MM-DD
+#      요청 헤더 X-Export-Token 이 EXPORT_TOKEN 과 같을 때만 응답. 다르거나 없으면 403. EXPORT_TOKEN 이 비어 있으면 항상 403.
+#      from / to 는 빼도 된다(뺀 쪽은 끝까지). 하루만 받으려면 from = to. 날짜는 YYYYMMDD 로 적어도 된다.
+#      &list=1          → 그 기간에 자료가 있는 날짜 목록만 (무거우면 이 목록으로 하루씩 나눠 받는다)
+#      &part=daily      → (track) 건·날짜별 자료만      &part=weekly → (track) 주간 리포트만
+#  읽는 곳은 아래뿐이다. users 등 다른 모음은 읽지 않는다. 쓰기·삭제는 없다(GET 만 받는다).
+#      track   : track_picks(뽑은 날이 기간 안인 건. 저장된 항목 전부 — 일자별 봉 days·공방선 xpoints 포함)
+#                track_days(날짜가 기간 안인 날의 비교군 줄과 지수 값), track_weekly(전부)
+#      green   : green_days(날짜가 기간 안인 문서 전부)
+#      morning : morning_days(날짜가 기간 안인 문서 전부 — 수집 시각 0910 / 1400 각각)
+#  환경변수: EXPORT_TOKEN, FIREBASE_SERVICE_ACCOUNT_JSON
+# ============================================================
+import os, sys, re, json, hmac
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from http.server import BaseHTTPRequestHandler
+from urllib.parse import urlparse, parse_qs
+
+KINDS=('track','green','morning')
+_DAY=re.compile(r'^(\d{4})-?(\d{2})-?(\d{2})$')
+
+def _allowed(headers):
+    """X-Export-Token 이 EXPORT_TOKEN 과 같은가. EXPORT_TOKEN 이 비어 있으면 항상 False"""
+    want=(os.environ.get('EXPORT_TOKEN') or '').strip()
+    got=(headers.get('X-Export-Token') or '').strip()
+    if not want or not got: return False
+    return hmac.compare_digest(got.encode('utf-8'),want.encode('utf-8'))
+
+def _send(h, code, obj):
+    b=json.dumps(obj,ensure_ascii=False,default=str).encode('utf-8')
+    h.send_response(code)
+    h.send_header('Content-Type','application/json; charset=utf-8')
+    h.send_header('Cache-Control','no-store')
+    h.end_headers()
+    h.wfile.write(b)
+
+def _day(s, default):
+    """'YYYY-MM-DD' 또는 'YYYYMMDD' → 'YYYYMMDD'. 비었으면 default, 모양이 다르면 None"""
+    s=(s or '').strip()
+    if not s: return default
+    m=_DAY.match(s)
+    return ''.join(m.groups()) if m else None
+
+def _range(db, coll, field, lo, hi, only=None):
+    """모음 coll 에서 field(YYYYMMDD 글자) 가 lo~hi 인 문서. only = 가져올 항목 이름들(날짜 목록용)"""
+    q=db.collection(coll).where(field,'>=',lo).where(field,'<=',hi)
+    if only: q=q.select(only)
+    return [s.to_dict() or {} for s in q.stream()]
+
+def _track(db, lo, hi, part, lst):
+    if lst:
+        d=set(x.get('pickDate') for x in _range(db,'track_picks','pickDate',lo,hi,['pickDate']))
+        d|=set(x.get('date') for x in _range(db,'track_days','date',lo,hi,['date']))
+        return {'dates':sorted(x for x in d if x)}
+    out={}
+    if part in ('','daily'):
+        picks=_range(db,'track_picks','pickDate',lo,hi)
+        picks.sort(key=lambda p:str(p.get('id') or ''))
+        days=[]
+        for dd in sorted(_range(db,'track_days','date',lo,hi),key=lambda x:str(x.get('date') or '')):
+            rows=dd.get('rows') or []
+            roles={}
+            for r in rows: roles[r.get('role') or '']=roles.get(r.get('role') or '',0)+1
+            days.append({'date':dd.get('date'),'ctrlDone':dd.get('ctrlDone'),'ctrlBuy':dd.get('ctrlBuy'),'ctrlEnd':dd.get('ctrlEnd'),
+                         'kospiRet':dd.get('kospiRet'),'kosdaqRet':dd.get('kosdaqRet'),'roles':roles,
+                         'ctrl':[r for r in rows if r.get('role')=='ctrl']})     # 비교군 줄만
+        out['picks']=picks; out['days']=days
+    if part in ('','weekly'):
+        wk=[s.to_dict() or {} for s in db.collection('track_weekly').stream()]
+        wk.sort(key=lambda w:str(w.get('week') or ''))
+        out['weekly']=wk
+    return out
+
+def _green(db, lo, hi, lst):
+    if lst: return {'dates':sorted(x.get('date') for x in _range(db,'green_days','date',lo,hi,['date']) if x.get('date'))}
+    return {'days':sorted(_range(db,'green_days','date',lo,hi),key=lambda x:str(x.get('date') or ''))}
+
+def _morning(db, lo, hi, lst):
+    if lst:
+        return {'dates':sorted(set(x.get('date') for x in _range(db,'morning_days','date',lo,hi,['date']) if x.get('date')))}
+    docs=_range(db,'morning_days','date',lo,hi)
+    for d in docs:
+        if not d.get('slot'): d['slot']='0910'          # 수집 시각이 생기기 전에 쌓인 문서 = 09:10
+    docs.sort(key=lambda x:(str(x.get('date') or ''),str(x.get('slot') or '')))
+    return {'days':docs}
+
+class handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        try:
+            if not _allowed(self.headers): return _send(self,403,{'error':'forbidden'})
+            q=parse_qs(urlparse(self.path).query)
+            g=lambda k:(q.get(k) or [''])[0]
+            kind=g('kind'); part=g('part'); lst=g('list')=='1'
+            lo=_day(g('from'),'00000000'); hi=_day(g('to'),'99999999')
+            if kind not in KINDS: return _send(self,400,{'error':'kind'})
+            if lo is None or hi is None or lo>hi: return _send(self,400,{'error':'date'})
+            if part not in ('','daily','weekly'): return _send(self,400,{'error':'part'})
+            import _auth
+            db=_auth.db()
+            if kind=='track': body=_track(db,lo,hi,part,lst)
+            elif kind=='green': body=_green(db,lo,hi,lst)
+            else: body=_morning(db,lo,hi,lst)
+            out={'kind':kind,'from':lo,'to':hi}; out.update(body)
+            _send(self,200,out)
+        except Exception:
+            _send(self,500,{'error':'server'})
