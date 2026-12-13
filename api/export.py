@@ -1,6 +1,6 @@
 # ============================================================
 #  분석 자료 내보내기 — 읽기 전용. 관리자 로그인 대신 열쇠(환경변수 EXPORT_TOKEN)로만 연다.
-#  GET /api/export?kind=track|green|morning&from=YYYY-MM-DD&to=YYYY-MM-DD
+#  GET /api/export?kind=track|green|morning|m2down&from=YYYY-MM-DD&to=YYYY-MM-DD
 #      요청 헤더 X-Export-Token 이 EXPORT_TOKEN 과 같을 때만 응답. 다르거나 없으면 403. EXPORT_TOKEN 이 비어 있으면 항상 403.
 #      from / to 는 빼도 된다(뺀 쪽은 끝까지). 하루만 받으려면 from = to. 날짜는 YYYYMMDD 로 적어도 된다.
 #      &list=1          → 그 기간에 자료가 있는 날짜 목록만 (무거우면 이 목록으로 하루씩 나눠 받는다)
@@ -10,6 +10,7 @@
 #                track_days(날짜가 기간 안인 날의 비교군 줄과 지수 값), track_weekly(전부)
 #      green   : green_days(날짜가 기간 안인 문서 전부)
 #      morning : morning_days(날짜가 기간 안인 문서 전부 — 수집 시각 0910 / 1400 각각)
+#      m2down  : m2down_days(날짜가 기간 안인 문서 전부)
 #  환경변수: EXPORT_TOKEN, FIREBASE_SERVICE_ACCOUNT_JSON
 # ============================================================
 import os, sys, re, json, hmac
@@ -17,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-KINDS=('track','green','morning')
+KINDS=('track','green','morning','m2down')
 _DAY=re.compile(r'^(\d{4})-?(\d{2})-?(\d{2})$')
 
 def _allowed(headers):
@@ -72,9 +73,9 @@ def _track(db, lo, hi, part, lst):
         out['weekly']=wk
     return out
 
-def _green(db, lo, hi, lst):
-    if lst: return {'dates':sorted(x.get('date') for x in _range(db,'green_days','date',lo,hi,['date']) if x.get('date'))}
-    return {'days':sorted(_range(db,'green_days','date',lo,hi),key=lambda x:str(x.get('date') or ''))}
+def _green(db, lo, hi, lst, coll='green_days'):
+    if lst: return {'dates':sorted(x.get('date') for x in _range(db,coll,'date',lo,hi,['date']) if x.get('date'))}
+    return {'days':sorted(_range(db,coll,'date',lo,hi),key=lambda x:str(x.get('date') or ''))}
 
 def _morning(db, lo, hi, lst):
     if lst:
@@ -100,6 +101,7 @@ class handler(BaseHTTPRequestHandler):
             db=_auth.db()
             if kind=='track': body=_track(db,lo,hi,part,lst)
             elif kind=='green': body=_green(db,lo,hi,lst)
+            elif kind=='m2down': body=_green(db,lo,hi,lst,'m2down_days')
             else: body=_morning(db,lo,hi,lst)
             out={'kind':kind,'from':lo,'to':hi}; out.update(body)
             _send(self,200,out)
