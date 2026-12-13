@@ -17,6 +17,7 @@ JOIN-CHART 2일선 하향 조건 (일봉) — 평일 저녁 8시 10분, GitHub A
       고르는 방법도 green.py 와 같다(당일은 네이버 목록의 그날 거래량, 지난 날짜는 야후 일봉 거래량). green.py 의 함수를 그대로 불러 쓴다(그 파일은 고치지 않음).
 일봉: 네이버 일봉(track.py 가 쓰는 주소). 저장하는 종가도 네이버 값. 일봉을 못 받았거나 그날 봉이 없는 종목은 건너뛰고 건수만 센다.
       네이버 일봉은 저녁 8시까지 값이 바뀌므로 당일 것은 저녁 8시 뒤에만 쌓는다.
+모양: 목록에 든 종목마다 "상향 모양"(shape_days) 이 최근 10거래일 안에 있었는지와 가장 최근 모양 날짜를 함께 쌓는다(표시만. 같은 네이버 일봉으로 계산).
 겹침: 같은 날짜의 green_days 문서에서 기본 조건(base)인 종목이면 True, 아니면 False. 그날 green_days 문서가 없으면 None(값 없음).
 저장(Firestore): m2down_days/{YYYYMMDD} / m2down_meta/dates · state.  "해당"인 종목만 줄로 쌓는다.
 기록(log)에는 건수만 찍는다 — 종목명·종목코드는 찍지 않는다.
@@ -41,6 +42,17 @@ def signal_days(bars, day):
     m2 = [None] + [(b[i]['c'] + b[i - 1]['c']) / 2 for i in range(1, len(b))]
     hits = [b[i]['d'] for i in range(max(2, len(b) - WINDOW), len(b)) if b[i]['h'] >= b[i - 1]['h'] and m2[i] < m2[i - 1]]
     return float(b[-1]['c']), hits
+
+
+def shape_days(bars, day):
+    """상향 모양(표시만 — 목록에 드는 기준이 아님): m2[s] > m2[s-1] 이고 l[s] < l[s-1] 이고 len[s-1] < len[s-2] (len = 고가 − 저가).
+    일봉 → 최근 10거래일 안의 모양 봉 날짜들"""
+    b = [x for x in (bars or []) if x['d'] <= day]
+    if len(b) < 3 or b[-1]['d'] != day: return []
+    m2 = [None] + [(b[i]['c'] + b[i - 1]['c']) / 2 for i in range(1, len(b))]
+    ln = [x['h'] - x['l'] for x in b]
+    return [b[i]['d'] for i in range(max(2, len(b) - WINDOW), len(b))
+            if m2[i] > m2[i - 1] and b[i]['l'] < b[i - 1]['l'] and ln[i - 1] < ln[i - 2]]
 
 
 def naver_day(code, day):
@@ -124,8 +136,10 @@ def main():
             got += 1
             close, hits = r
             if not hits: continue
+            sh = shape_days(d1, day)
             rows.append({'code': it['code'], 'name': it['name'], 'market': it['market'], 'close': close,
                          'lastSignal': hits[-1], 'count': len(hits),
+                         'shape': bool(sh), 'shapeLast': sh[-1] if sh else None,
                          'overlap': None if gset is None else (it['code'] in gset)})
     if got < len(items) * 0.8:
         raise SystemExit(f"일봉을 받지 못한 종목 {nofetch}개, 그날 봉이 없는 종목 {nobar}개 / 대상 {len(items)}개 — 저장하지 않고 끝냄")
@@ -134,6 +148,8 @@ def main():
     now = nowk.strftime("%Y-%m-%d %H:%M")
     counts = {'target': len(items), 'checked': got, 'noFetch': nofetch, 'noBar': nobar, 'hit': len(rows),
               'overlap': None if gset is None else sum(1 for r in rows if r['overlap']),
+              'shape': sum(1 for r in rows if r['shape']),
+              'shapeOverlap': None if gset is None else sum(1 for r in rows if r['shape'] and r['overlap']),
               'volSrc': '네이버' if live else '야후'}
     st.put('m2down_days', day, {'date': day, 'updatedAt': now, 'greenSaved': gset is not None, 'counts': counts, 'rows': rows})
     dates = sorted(set(dates + [day]))
@@ -141,7 +157,7 @@ def main():
     st.put('m2down_meta', 'state', {'updatedAt': now, 'lastDate': dates[-1]})
     st.close()
     ov = "값 없음(그날 녹색선 목록 없음)" if gset is None else str(counts['overlap'])
-    print(f"{day} 저장: 대상 {len(items)} / 일봉 확인 {got} / 일봉 못 받음 {nofetch} / 그날 봉 없음 {nobar} / 해당 {len(rows)} / 겹침 {ov}", flush=True)
+    print(f"{day} 저장: 대상 {len(items)} / 일봉 확인 {got} / 일봉 못 받음 {nofetch} / 그날 봉 없음 {nobar} / 해당 {len(rows)} / 겹침 {ov} / 모양 있음 {counts['shape']} / 모양 있음이면서 겹침 {'값 없음' if gset is None else counts['shapeOverlap']}", flush=True)
 
 
 if __name__ == "__main__":
