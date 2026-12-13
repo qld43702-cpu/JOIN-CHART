@@ -47,14 +47,17 @@ def signal_days(bars, day):
 
 
 def shape_days(bars, day):
-    """상향 모양(표시만 — 목록에 드는 기준이 아님): m2[s] > m2[s-1] 이고 l[s] < l[s-1] 이고 len[s-1] < len[s-2] (len = 고가 − 저가).
+    """상향 모양: m2[s] > m2[s-1] 이고 l[s] < l[s-1] 이고, 앞 봉이 그 앞 봉의 고가와 저가 안에 들어 있다
+    (h[s-1] <= h[s-2] 이고 l[s-1] >= l[s-2]. 고가와 저가가 둘 다 같은 경우는 제외).
+    "상향 모양 (일봉)" 목록과 "2일선 하향 조건 (일봉)" 의 모양 표시가 모두 이 계산을 쓴다.
     일봉 → 최근 10거래일 안의 모양 봉 날짜들"""
     b = [x for x in (bars or []) if x['d'] <= day]
     if len(b) < 3 or b[-1]['d'] != day: return []
     m2 = [None] + [(b[i]['c'] + b[i - 1]['c']) / 2 for i in range(1, len(b))]
-    ln = [x['h'] - x['l'] for x in b]
+    def inside(p, q):                      # 앞 봉 p 가 그 앞 봉 q 의 고가와 저가 안에 들어 있다 (고가·저가가 둘 다 같은 경우는 제외)
+        return p['h'] <= q['h'] and p['l'] >= q['l'] and not (p['h'] == q['h'] and p['l'] == q['l'])
     return [b[i]['d'] for i in range(max(2, len(b) - WINDOW), len(b))
-            if m2[i] > m2[i - 1] and b[i]['l'] < b[i - 1]['l'] and ln[i - 1] < ln[i - 2]]
+            if m2[i] > m2[i - 1] and b[i]['l'] < b[i - 1]['l'] and inside(b[i - 1], b[i - 2])]
 
 
 def naver_day(code, day):
