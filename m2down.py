@@ -20,6 +20,8 @@ JOIN-CHART 2일선 하향 조건 (일봉) — 평일 저녁 8시 10분, GitHub A
 모양: 목록에 든 종목마다 "상향 모양"(shape_days) 이 최근 10거래일 안에 있었는지와 가장 최근 모양 날짜를 함께 쌓는다(표시만. 같은 네이버 일봉으로 계산).
 겹침: 같은 날짜의 green_days 문서에서 기본 조건(base)인 종목이면 True, 아니면 False. 그날 green_days 문서가 없으면 None(값 없음).
 저장(Firestore): m2down_days/{YYYYMMDD} / m2down_meta/dates · state.  "해당"인 종목만 줄로 쌓는다.
+상향 모양 (일봉): 같은 실행에서 같은 일봉으로, 모양 봉이 최근 10거래일 안에 있는 종목을 따로 쌓는다(관리자 화면 "상향 모양 (일봉)").
+      m2up_days/{YYYYMMDD} / m2up_meta/dates · state.  종목마다 2일선 하향 조건 해당 여부·가장 최근 하향 신호 날짜·겹침을 함께 둔다.
 기록(log)에는 건수만 찍는다 — 종목명·종목코드는 찍지 않는다.
 """
 import sys, re, time
@@ -120,14 +122,16 @@ def main():
             s = st.db.collection(c).document(k).get()
             return s.to_dict() if s.exists else None
     dates = (read('m2down_meta', 'dates') or {}).get('list') or []
-    if day in dates and not redo:
+    udates = (read('m2up_meta', 'dates') or {}).get('list') or []          # 상향 모양 (일봉) 목록
+    do_dn = redo or day not in dates; do_up = redo or day not in udates
+    if not do_dn and not do_up:
         print(f"{day} 자료가 이미 있음 — 건너뜀"); return
 
     gdoc = read('green_days', day)                               # 같은 날짜의 녹색선 아래 종목 (없으면 겹침은 값 없음)
     gset = {r.get('code') for r in (gdoc.get('rows') or []) if r.get('base')} if gdoc else None
 
     def job(it): return it, naver_day(it['code'], day)
-    rows = []; nofetch = 0; nobar = 0; got = 0
+    rows = []; urows = []; nofetch = 0; nobar = 0; got = 0
     with ThreadPoolExecutor(max_workers=4) as ex:
         for it, d1 in ex.map(job, items):
             if not d1: nofetch += 1; continue
@@ -135,8 +139,13 @@ def main():
             if r is None: nobar += 1; continue
             got += 1
             close, hits = r
-            if not hits: continue
             sh = shape_days(d1, day)
+            if sh:                                                     # 상향 모양 (일봉) 목록: 모양 봉이 최근 10거래일 안에 있으면 든다
+                urows.append({'code': it['code'], 'name': it['name'], 'market': it['market'], 'close': close,
+                              'lastShape': sh[-1], 'count': len(sh),
+                              'down': bool(hits), 'downLast': hits[-1] if hits else None,
+                              'overlap': None if gset is None else (it['code'] in gset)})
+            if not hits: continue
             rows.append({'code': it['code'], 'name': it['name'], 'market': it['market'], 'close': close,
                          'lastSignal': hits[-1], 'count': len(hits),
                          'shape': bool(sh), 'shapeLast': sh[-1] if sh else None,
@@ -151,12 +160,27 @@ def main():
               'shape': sum(1 for r in rows if r['shape']),
               'shapeOverlap': None if gset is None else sum(1 for r in rows if r['shape'] and r['overlap']),
               'volSrc': '네이버' if live else '야후'}
-    st.put('m2down_days', day, {'date': day, 'updatedAt': now, 'greenSaved': gset is not None, 'counts': counts, 'rows': rows})
-    dates = sorted(set(dates + [day]))
-    st.put('m2down_meta', 'dates', {'list': dates})
-    st.put('m2down_meta', 'state', {'updatedAt': now, 'lastDate': dates[-1]})
+    if do_dn:
+        st.put('m2down_days', day, {'date': day, 'updatedAt': now, 'greenSaved': gset is not None, 'counts': counts, 'rows': rows})
+        dates = sorted(set(dates + [day]))
+        st.put('m2down_meta', 'dates', {'list': dates})
+        st.put('m2down_meta', 'state', {'updatedAt': now, 'lastDate': dates[-1]})
+    urows.sort(key=lambda r: (r['lastShape'], r['count']), reverse=True)     # 최근 모양 날짜가 가까운 순, 같으면 모양 횟수 많은 순
+    ucounts = {'target': len(items), 'checked': got, 'noFetch': nofetch, 'noBar': nobar, 'hit': len(urows),
+               'down': sum(1 for r in urows if r['down']),
+               'overlap': None if gset is None else sum(1 for r in urows if r['overlap']),
+               'downOverlap': None if gset is None else sum(1 for r in urows if r['down'] and r['overlap']),
+               'volSrc': '네이버' if live else '야후'}
+    if do_up:
+        st.put('m2up_days', day, {'date': day, 'updatedAt': now, 'greenSaved': gset is not None, 'counts': ucounts, 'rows': urows})
+        udates = sorted(set(udates + [day]))
+        st.put('m2up_meta', 'dates', {'list': udates})
+        st.put('m2up_meta', 'state', {'updatedAt': now, 'lastDate': udates[-1]})
     st.close()
     ov = "값 없음(그날 녹색선 목록 없음)" if gset is None else str(counts['overlap'])
+    nv = lambda v: '값 없음' if gset is None else v
+    if do_up: print(f"{day} 상향 모양 저장: 대상 {len(items)} / 모양 해당 {len(urows)} / 그중 하향 조건 해당 {ucounts['down']} / 그중 녹색선 겹침 {nv(ucounts['overlap'])} / 셋 다 {nv(ucounts['downOverlap'])}", flush=True)
+    if not do_dn: return
     print(f"{day} 저장: 대상 {len(items)} / 일봉 확인 {got} / 일봉 못 받음 {nofetch} / 그날 봉 없음 {nobar} / 해당 {len(rows)} / 겹침 {ov} / 모양 있음 {counts['shape']} / 모양 있음이면서 겹침 {'값 없음' if gset is None else counts['shapeOverlap']}", flush=True)
 
 

@@ -4,6 +4,7 @@
 #  GET  /api/admin?view=track            → 추적 리포트 자료 (track.py 가 Firestore 에 쌓은 것)
 #  GET  /api/admin?view=green&date=YYYYMMDD → 녹색선 아래 종목 (green.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
 #  GET  /api/admin?view=m2down&date=YYYYMMDD → 2일선 하향 조건 (일봉) (m2down.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
+#  GET  /api/admin?view=m2up&date=YYYYMMDD → 상향 모양 (일봉) (m2down.py 가 같은 실행에서 Firestore 에 쌓은 것. date 없으면 가장 최근)
 #  POST /api/admin {uid, action}          action: approve(승인 30일) / extend(연장 +30일) / suspend(정지) / unsuspend(해제)
 #  POST /api/admin {uid, action:'memo', memo}        회원 메모 저장 (입금자명 등)
 #  POST /api/admin {uid, action:'setexp', date}      만료일 직접 지정 (YYYY-MM-DD, 한국 날짜의 그날 끝까지)
@@ -77,17 +78,17 @@ def _green(date):
         out['prevCodes']=[r.get('code') for r in ((p.to_dict() or {}).get('rows') or []) if r.get('base')] if p.exists else []
     return out
 
-def _m2down(date):
+def _m2down(date, pre='m2down'):
     """2일선 하향 조건 (일봉) (m2down.py 가 쌓은 자료를 읽기만 한다). date 가 없거나 쌓인 날짜가 아니면 가장 최근 날짜. 저장된 값 그대로."""
     db=_auth.db()
-    m=db.collection('m2down_meta').document('state').get()
+    m=db.collection(pre+'_meta').document('state').get()
     meta=m.to_dict() if m.exists else {}
-    d=db.collection('m2down_meta').document('dates').get()
+    d=db.collection(pre+'_meta').document('dates').get()
     dates=sorted((d.to_dict() or {}).get('list') or []) if d.exists else []
     out={'updatedAt':meta.get('updatedAt') or '','dates':dates[::-1],'date':'','greenSaved':None,'counts':{},'rows':[]}
     if not dates: return out
     if date not in dates: date=dates[-1]
-    s=db.collection('m2down_days').document(date).get()
+    s=db.collection(pre+'_days').document(date).get()
     doc=s.to_dict() if s.exists else {}
     out.update({'date':date,'greenSaved':doc.get('greenSaved'),'counts':doc.get('counts') or {},'rows':doc.get('rows') or [],'dayUpdatedAt':doc.get('updatedAt') or ''})
     return out
@@ -100,6 +101,7 @@ class handler(BaseHTTPRequestHandler):
             if view=='track': return _auth.send_json(self,200,_track())
             if view=='green': return _auth.send_json(self,200,_green((q.get('date') or [''])[0]))
             if view=='m2down': return _auth.send_json(self,200,_m2down((q.get('date') or [''])[0]))
+            if view=='m2up': return _auth.send_json(self,200,_m2down((q.get('date') or [''])[0],'m2up'))
             rows=[]; n=_auth.now(); today=n.astimezone(_auth._KST).date()
             for s in _auth.db().collection('users').stream():
                 u=s.to_dict(); exp=u.get('expiresAt')

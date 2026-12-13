@@ -2,15 +2,15 @@
 """
 분석 자료 받기 — /api/export (읽기 전용) 를 불러 scripts/backtest/data/ 아래에 저장한다.
 
-  python fetch_export.py                       쌓인 자료 전부 (track · green · morning · m2down)
+  python fetch_export.py                       쌓인 자료 전부 (track · green · morning · m2down · m2up)
   python fetch_export.py --from 2026-11-27     그 날짜부터
   python fetch_export.py --to 2026-12-11       그 날짜까지
-  python fetch_export.py --kind green          한 종류만 (track | green | morning | m2down)
+  python fetch_export.py --kind green          한 종류만 (track | green | morning | m2down | m2up)
   python fetch_export.py --check               열쇠 없이 부르면 403 인지, 열쇠를 넣으면 받아지는지만 확인 (저장하지 않음)
 
 열쇠: 사용자 홈 폴더의 .joinchart_export_token (저장소 밖). 값은 어디에도 찍지 않는다.
 받는 방식: 종류마다 먼저 날짜 목록(list=1)을 받고, 하루씩 나눠 받아 합친다.
-저장: data/track.json  {picks, days, weekly}   data/green.json  {days}   data/morning.json  {days}   data/m2down.json  {days}   data/_fetched.json (받은 시각·건수)
+저장: data/track.json  {picks, days, weekly}   data/green.json  {days}   data/morning.json  {days}   data/m2down.json  {days}   data/m2up.json  {days}   data/_fetched.json (받은 시각·건수)
       data/ 는 .gitignore 에 들어 있다 — 종목명이 든 자료라 저장소에 올리지 않는다.
 화면에는 건수만 찍는다. 종목명은 찍지 않는다.
 """
@@ -22,7 +22,7 @@ BASE = "https://join-chart.vercel.app/api/export"
 TOKEN_FILE = os.path.join(os.path.expanduser("~"), ".joinchart_export_token")
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
-KINDS = ("track", "green", "morning", "m2down")
+KINDS = ("track", "green", "morning", "m2down", "m2up")
 
 
 def token():
@@ -85,7 +85,7 @@ def counts(kind, dates, out):
         return {"dates": len(dates), "docs": len(out["days"]), "rows": sum(len(d.get("rows") or []) for d in out["days"]),
                 "base": sum(1 for d in out["days"] for r in (d.get("rows") or []) if r.get("base"))}
     c = {"dates": len(dates), "docs": len(out["days"]), "rows": sum(len(d.get("rows") or []) for d in out["days"])}
-    if kind == "m2down":
+    if kind in ("m2down", "m2up"):
         c["overlap"] = sum(1 for d in out["days"] for r in (d.get("rows") or []) if r.get("overlap") is True)
         return c
     for s in ("0910", "1400"):
@@ -116,7 +116,7 @@ def main():
     if "--check" in a:
         sys.exit(0 if check(tok) else 1)
     kinds = [arg("--kind")] if arg("--kind") else list(KINDS)
-    if any(k not in KINDS for k in kinds): raise SystemExit("--kind 는 track | green | morning | m2down")
+    if any(k not in KINDS for k in kinds): raise SystemExit("--kind 는 track | green | morning | m2down | m2up")
     os.makedirs(DATA, exist_ok=True)
     meta_path = os.path.join(DATA, "_fetched.json")
     meta = json.load(open(meta_path, encoding="utf-8")) if os.path.exists(meta_path) else {}
