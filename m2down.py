@@ -18,6 +18,8 @@ JOIN-CHART 2일선 하향 조건 (일봉) — 평일 저녁 8시 10분, GitHub A
 일봉: 네이버 일봉(track.py 가 쓰는 주소). 저장하는 종가도 네이버 값. 일봉을 못 받았거나 그날 봉이 없는 종목은 건너뛰고 건수만 센다.
       네이버 일봉은 저녁 8시까지 값이 바뀌므로 당일 것은 저녁 8시 뒤에만 쌓는다.
 모양: 목록에 든 종목마다 "상향 모양"(shape_days) 이 최근 10거래일 안에 있었는지와 가장 최근 모양 날짜를 함께 쌓는다(표시만. 같은 네이버 일봉으로 계산).
+위험선 근처: 새로 계산하지 않는다. 같은 날짜의 track_days(추적 리포트, track.py 가 쌓음) 문서에서 그날 위험선 ±5% 안이던 종목
+      (role 이 pick = 그날 새로 뽑힘, tracking = 이미 추적 중이라 새로 뽑지 않음)이면 True, 아니면 False. 그날 문서가 없으면 None(값 없음). 읽기만 한다.
 겹침: 같은 날짜의 green_days 문서에서 기본 조건(base)인 종목이면 True, 아니면 False. 그날 green_days 문서가 없으면 None(값 없음).
 저장(Firestore): m2down_days/{YYYYMMDD} / m2down_meta/dates · state.  "해당"인 종목만 줄로 쌓는다.
 상향 모양 (일봉): 같은 실행에서 같은 일봉으로, 모양 봉이 최근 10거래일 안에 있는 종목을 따로 쌓는다(관리자 화면 "상향 모양 (일봉)").
@@ -133,6 +135,10 @@ def main():
     gdoc = read('green_days', day)                               # 같은 날짜의 녹색선 아래 종목 (없으면 겹침은 값 없음)
     gset = {r.get('code') for r in (gdoc.get('rows') or []) if r.get('base')} if gdoc else None
 
+    tdoc = read('track_days', day)                               # 같은 날짜의 추적 리포트 (없으면 위험선 근처는 값 없음)
+    rset = {r.get('code') for r in (tdoc.get('rows') or []) if r.get('role') in ('pick', 'tracking')} if tdoc else None
+    risk = lambda code: None if rset is None else (code in rset)
+
     def job(it): return it, naver_day(it['code'], day)
     rows = []; urows = []; nofetch = 0; nobar = 0; got = 0
     with ThreadPoolExecutor(max_workers=4) as ex:
@@ -147,12 +153,12 @@ def main():
                 urows.append({'code': it['code'], 'name': it['name'], 'market': it['market'], 'close': close,
                               'lastShape': sh[-1], 'count': len(sh),
                               'down': bool(hits), 'downLast': hits[-1] if hits else None,
-                              'overlap': None if gset is None else (it['code'] in gset)})
+                              'overlap': None if gset is None else (it['code'] in gset), 'risk': risk(it['code'])})
             if not hits: continue
             rows.append({'code': it['code'], 'name': it['name'], 'market': it['market'], 'close': close,
                          'lastSignal': hits[-1], 'count': len(hits),
                          'shape': bool(sh), 'shapeLast': sh[-1] if sh else None,
-                         'overlap': None if gset is None else (it['code'] in gset)})
+                         'overlap': None if gset is None else (it['code'] in gset), 'risk': risk(it['code'])})
     if got < len(items) * 0.8:
         raise SystemExit(f"일봉을 받지 못한 종목 {nofetch}개, 그날 봉이 없는 종목 {nobar}개 / 대상 {len(items)}개 — 저장하지 않고 끝냄")
 
@@ -162,9 +168,11 @@ def main():
               'overlap': None if gset is None else sum(1 for r in rows if r['overlap']),
               'shape': sum(1 for r in rows if r['shape']),
               'shapeOverlap': None if gset is None else sum(1 for r in rows if r['shape'] and r['overlap']),
+              'risk': None if rset is None else sum(1 for r in rows if r['risk']),
+              'riskOverlap': None if rset is None or gset is None else sum(1 for r in rows if r['risk'] and r['overlap']),
               'volSrc': '네이버' if live else '야후'}
     if do_dn:
-        st.put('m2down_days', day, {'date': day, 'updatedAt': now, 'greenSaved': gset is not None, 'counts': counts, 'rows': rows})
+        st.put('m2down_days', day, {'date': day, 'updatedAt': now, 'greenSaved': gset is not None, 'trackSaved': rset is not None, 'counts': counts, 'rows': rows})
         dates = sorted(set(dates + [day]))
         st.put('m2down_meta', 'dates', {'list': dates})
         st.put('m2down_meta', 'state', {'updatedAt': now, 'lastDate': dates[-1]})
@@ -173,18 +181,20 @@ def main():
                'down': sum(1 for r in urows if r['down']),
                'overlap': None if gset is None else sum(1 for r in urows if r['overlap']),
                'downOverlap': None if gset is None else sum(1 for r in urows if r['down'] and r['overlap']),
+               'risk': None if rset is None else sum(1 for r in urows if r['risk']),
+               'riskOverlap': None if rset is None or gset is None else sum(1 for r in urows if r['risk'] and r['overlap']),
                'volSrc': '네이버' if live else '야후'}
     if do_up:
-        st.put('m2up_days', day, {'date': day, 'updatedAt': now, 'greenSaved': gset is not None, 'counts': ucounts, 'rows': urows})
+        st.put('m2up_days', day, {'date': day, 'updatedAt': now, 'greenSaved': gset is not None, 'trackSaved': rset is not None, 'counts': ucounts, 'rows': urows})
         udates = sorted(set(udates + [day]))
         st.put('m2up_meta', 'dates', {'list': udates})
         st.put('m2up_meta', 'state', {'updatedAt': now, 'lastDate': udates[-1]})
     st.close()
     ov = "값 없음(그날 녹색선 목록 없음)" if gset is None else str(counts['overlap'])
-    nv = lambda v: '값 없음' if gset is None else v
-    if do_up: print(f"{day} 상향 모양 저장: 대상 {len(items)} / 모양 해당 {len(urows)} / 그중 하향 조건 해당 {ucounts['down']} / 그중 녹색선 겹침 {nv(ucounts['overlap'])} / 셋 다 {nv(ucounts['downOverlap'])}", flush=True)
+    nv = lambda v: '값 없음' if v is None else v
+    if do_up: print(f"{day} 상향 모양 저장: 대상 {len(items)} / 모양 해당 {len(urows)} / 그중 하향 조건 해당 {ucounts['down']} / 그중 녹색선 겹침 {nv(ucounts['overlap'])} / 셋 다 {nv(ucounts['downOverlap'])} / 위험선 근처 {nv(ucounts['risk'])} / 위험선 근처이면서 겹침 {nv(ucounts['riskOverlap'])}", flush=True)
     if not do_dn: return
-    print(f"{day} 저장: 대상 {len(items)} / 일봉 확인 {got} / 일봉 못 받음 {nofetch} / 그날 봉 없음 {nobar} / 해당 {len(rows)} / 겹침 {ov} / 모양 있음 {counts['shape']} / 모양 있음이면서 겹침 {'값 없음' if gset is None else counts['shapeOverlap']}", flush=True)
+    print(f"{day} 저장: 대상 {len(items)} / 일봉 확인 {got} / 일봉 못 받음 {nofetch} / 그날 봉 없음 {nobar} / 해당 {len(rows)} / 겹침 {ov} / 모양 있음 {counts['shape']} / 모양 있음이면서 겹침 {nv(counts['shapeOverlap'])} / 위험선 근처 {nv(counts['risk'])} / 위험선 근처이면서 겹침 {nv(counts['riskOverlap'])}", flush=True)
 
 
 if __name__ == "__main__":

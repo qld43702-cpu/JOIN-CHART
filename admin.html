@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1797170000 -->
+<!-- BUILD:1797190000 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -155,8 +155,8 @@ tr[data-wk]:hover td{background:#f7f9fc}
 </style>
 </head>
 <body>
-<script src="/i18n.js?v=1797170000"></script>
-<script src="/auth.js?v=1797170000" data-mode="admin"></script>
+<script src="/i18n.js?v=1797190000"></script>
+<script src="/auth.js?v=1797190000" data-mode="admin"></script>
 <div class="admin-wrap">
   <div class="sidebar">
     <div class="sb-logo">
@@ -853,7 +853,7 @@ document.addEventListener('change',function(e){
 // ===== 2일선 하향 조건 (일봉) (서버 /api/admin?view=m2down — 관리자 토큰 검증. m2down.py 가 쌓은 자료를 보여 주기만 한다) =====
 // 조건: 일봉에서 h[i] >= h[i-1] 이고 2일선 m2[i] < m2[i-1] 인 봉이 최근 10거래일 안에 한 번이라도 있는 종목.
 // 겹침 = 같은 날짜의 녹색선 아래 종목(기본 조건)에도 있는 종목. 그날 녹색선 목록이 없으면 값 없음(null).
-var MD=null, MD_OV=false, MD_SH=false;
+var MD=null, MD_OV=false, MD_SH=false, MD_RK=false;
 async function loadM2down(date){
   var r; try{ r=await jcApi('/api/admin?view=m2down'+(date?'&date='+encodeURIComponent(date):'')); }catch(e){ r=null; }
   MD=(r&&r.dates)?r:null; paintM2down();
@@ -877,6 +877,11 @@ function paintM2down(){
   var onlySh=MD_SH&&!noShape;
   var nSh=all.filter(function(r){ return r.shape===true; }).length;
   if(onlySh) rows=rows.filter(function(r){ return r.shape===true; });
+  // 위험선 근처: m2down.py 가 같은 날짜의 추적 리포트 자료와 대조해 쌓은 값(risk). 그날 추적 리포트 자료가 없으면 값 없음(null).
+  var dnoRisk=(MD.trackSaved===false)||all.some(function(r){ return r.risk==null; });
+  var donlyRk=MD_RK&&!dnoRisk;
+  var dnRk=all.filter(function(r){ return r.risk===true; }).length;
+  if(donlyRk) rows=rows.filter(function(r){ return r.risk===true; });
   var h='<div class="card"><div class="card-title">마지막 갱신 '+esc(MD.updatedAt||'—')+'</div>'
     +'<div class="sbar"><select id="mdDate">'+MD.dates.map(function(d){return '<option value="'+esc(d)+'"'+(d===MD.date?' selected':'')+'>'+esc(trDay(d))+'</option>';}).join('')+'</select></div></div>';
   h+='<div class="card"><div class="mfilter" style="align-items:center">'
@@ -885,13 +890,16 @@ function paintM2down(){
     +'<span class="tr-note" style="margin-top:0">'+(noGreen?'이 날짜는 녹색선 목록 없음':'전체 '+all.length+'개 중 겹침 '+nOv+'개')+'</span>'
     +'<label style="display:inline-flex;align-items:center;gap:8px;margin-left:16px;font-size:15px;font-weight:600;color:#2f4257;cursor:'+(noShape?'default':'pointer')+'">'
     +'<input type="checkbox" id="mdSh"'+(onlySh?' checked':'')+(noShape?' disabled':'')+' style="width:18px;height:18px"> 상향 모양도 있는 것만</label>'
-    +'<span class="tr-note" style="margin-top:0">'+(noShape?'이 날짜는 값 없음':'전체 '+all.length+'개 중 '+nSh+'개')+'</span></div>'
+    +'<span class="tr-note" style="margin-top:0">'+(noShape?'이 날짜는 값 없음':'전체 '+all.length+'개 중 '+nSh+'개')+'</span>'
+    +'<label style="display:inline-flex;align-items:center;gap:8px;margin-left:16px;font-size:15px;font-weight:600;color:#2f4257;cursor:'+(dnoRisk?'default':'pointer')+'">'
+    +'<input type="checkbox" id="mdRk"'+(donlyRk?' checked':'')+(dnoRisk?' disabled':'')+' style="width:18px;height:18px"> 위험선 근처 종목과 겹치는 것만</label>'
+    +'<span class="tr-note" style="margin-top:0">'+(dnoRisk?'이 날짜는 위험선 자료 없음':'전체 '+all.length+'개 중 '+dnRk+'개')+'</span></div>'
     +'<div class="card-title"><span>'+esc(trDay(MD.date))+'</span></div>';
   if(!rows.length) h+='<div class="mempty">'+TR_NONE+'</div>';
-  else h+='<div class="tr-wrap"><table><thead><tr><th>종목</th><th>시장</th><th>종가</th><th>최근 신호 날짜</th><th>신호 횟수</th><th>겹침</th><th>최근 모양 날짜</th></tr></thead><tbody>'
+  else h+='<div class="tr-wrap"><table><thead><tr><th>종목</th><th>시장</th><th>종가</th><th>최근 신호 날짜</th><th>신호 횟수</th><th>겹침</th><th>최근 모양 날짜</th><th>위험선 근처</th></tr></thead><tbody>'
     +rows.map(function(r){
       return '<tr><td>'+esc(r.name)+'</td><td>'+esc(r.market)+'</td><td>'+(r.close==null?'—':Number(r.close).toLocaleString('ko-KR',{maximumFractionDigits:0}))+'</td>'
-        +'<td>'+esc(trDay(r.lastSignal))+'</td><td>'+esc(r.count)+'</td><td>'+(r.overlap===true?'겹침':(r.overlap==null?'값 없음':''))+'</td><td>'+(r.shapeLast?esc(trDay(r.shapeLast)):'')+'</td></tr>';
+        +'<td>'+esc(trDay(r.lastSignal))+'</td><td>'+esc(r.count)+'</td><td>'+(r.overlap===true?'겹침':(r.overlap==null?'값 없음':''))+'</td><td>'+(r.shapeLast?esc(trDay(r.shapeLast)):'')+'</td><td>'+(r.risk===true?'해당':(r.risk==null?'값 없음':''))+'</td></tr>';
     }).join('')+'</tbody></table></div>';
   h+='</div>';
   box.innerHTML=h;
@@ -900,12 +908,13 @@ document.addEventListener('change',function(e){
   if(e.target&&e.target.id==='mdDate') loadM2down(e.target.value);
   if(e.target&&e.target.id==='mdOv'){ MD_OV=e.target.checked; paintM2down(); }
   if(e.target&&e.target.id==='mdSh'){ MD_SH=e.target.checked; paintM2down(); }
+  if(e.target&&e.target.id==='mdRk'){ MD_RK=e.target.checked; paintM2down(); }
 });
 
 // ===== 상향 모양 (일봉) (서버 /api/admin?view=m2up — 관리자 토큰 검증. m2down.py 가 같은 실행에서 쌓은 자료를 보여 주기만 한다) =====
 // 기준: 일봉에서 2일선 m2[s] > m2[s-1] 이고 l[s] < l[s-1] 이고 (앞 봉 길이) < (그 앞 봉 길이) 인 봉이 최근 10거래일 안에 한 번이라도 있는 종목.
 // down = 2일선 하향 조건에도 해당, overlap = 같은 날짜의 녹색선 아래 종목(기본 조건)에도 있음. 그날 녹색선 목록이 없으면 값 없음(null).
-var MU=null, MU_DN=false, MU_OV=false;
+var MU=null, MU_DN=false, MU_OV=false, MU_RK=false;
 async function loadM2up(date){
   var r; try{ r=await jcApi('/api/admin?view=m2up'+(date?'&date='+encodeURIComponent(date):'')); }catch(e){ r=null; }
   MU=(r&&r.dates)?r:null; paintM2up();
@@ -927,6 +936,11 @@ function paintM2up(){
   var rows=all;
   if(MU_DN) rows=rows.filter(function(r){ return r.down===true; });
   if(onlyOv) rows=rows.filter(function(r){ return r.overlap===true; });
+  // 위험선 근처: m2down.py 가 같은 날짜의 추적 리포트 자료와 대조해 쌓은 값(risk). 그날 추적 리포트 자료가 없으면 값 없음(null).
+  var unoRisk=(MU.trackSaved===false)||all.some(function(r){ return r.risk==null; });
+  var uonlyRk=MU_RK&&!unoRisk;
+  var unRk=all.filter(function(r){ return r.risk===true; }).length;
+  if(uonlyRk) rows=rows.filter(function(r){ return r.risk===true; });
   var lab='display:inline-flex;align-items:center;gap:8px;font-size:15px;font-weight:600;color:#2f4257;';
   var h='<div class="card"><div class="card-title">마지막 갱신 '+esc(MU.updatedAt||'—')+'</div>'
     +'<div class="sbar"><select id="muDate">'+MU.dates.map(function(d){return '<option value="'+esc(d)+'"'+(d===MU.date?' selected':'')+'>'+esc(trDay(d))+'</option>';}).join('')+'</select></div></div>';
@@ -934,13 +948,16 @@ function paintM2up(){
     +'<label style="'+lab+'cursor:pointer"><input type="checkbox" id="muDn"'+(MU_DN?' checked':'')+' style="width:18px;height:18px"> 2일선 하향 조건도 있는 것만</label>'
     +'<span class="tr-note" style="margin-top:0">전체 '+all.length+'개 중 '+nDn+'개</span>'
     +'<label style="'+lab+'margin-left:16px;cursor:'+(noGreen?'default':'pointer')+'"><input type="checkbox" id="muOv"'+(onlyOv?' checked':'')+(noGreen?' disabled':'')+' style="width:18px;height:18px"> 15분 녹색선 아래 종목과 겹치는 것만</label>'
-    +'<span class="tr-note" style="margin-top:0">'+(noGreen?'이 날짜는 녹색선 목록 없음':'전체 '+all.length+'개 중 '+nOv+'개')+'</span></div>'
+    +'<span class="tr-note" style="margin-top:0">'+(noGreen?'이 날짜는 녹색선 목록 없음':'전체 '+all.length+'개 중 '+nOv+'개')+'</span>'
+    +'<label style="display:inline-flex;align-items:center;gap:8px;margin-left:16px;font-size:15px;font-weight:600;color:#2f4257;cursor:'+(unoRisk?'default':'pointer')+'">'
+    +'<input type="checkbox" id="muRk"'+(uonlyRk?' checked':'')+(unoRisk?' disabled':'')+' style="width:18px;height:18px"> 위험선 근처 종목과 겹치는 것만</label>'
+    +'<span class="tr-note" style="margin-top:0">'+(unoRisk?'이 날짜는 위험선 자료 없음':'전체 '+all.length+'개 중 '+unRk+'개')+'</span></div>'
     +'<div class="card-title"><span>'+esc(trDay(MU.date))+'</span></div>';
   if(!rows.length) h+='<div class="mempty">'+TR_NONE+'</div>';
-  else h+='<div class="tr-wrap"><table><thead><tr><th>종목</th><th>시장</th><th>종가</th><th>최근 모양 날짜</th><th>모양 횟수</th><th>최근 하향 신호 날짜</th><th>겹침</th></tr></thead><tbody>'
+  else h+='<div class="tr-wrap"><table><thead><tr><th>종목</th><th>시장</th><th>종가</th><th>최근 모양 날짜</th><th>모양 횟수</th><th>최근 하향 신호 날짜</th><th>겹침</th><th>위험선 근처</th></tr></thead><tbody>'
     +rows.map(function(r){
       return '<tr><td>'+esc(r.name)+'</td><td>'+esc(r.market)+'</td><td>'+(r.close==null?'—':Number(r.close).toLocaleString('ko-KR',{maximumFractionDigits:0}))+'</td>'
-        +'<td>'+esc(trDay(r.lastShape))+'</td><td>'+esc(r.count)+'</td><td>'+(r.downLast?esc(trDay(r.downLast)):'')+'</td><td>'+(r.overlap===true?'겹침':(r.overlap==null?'값 없음':''))+'</td></tr>';
+        +'<td>'+esc(trDay(r.lastShape))+'</td><td>'+esc(r.count)+'</td><td>'+(r.downLast?esc(trDay(r.downLast)):'')+'</td><td>'+(r.overlap===true?'겹침':(r.overlap==null?'값 없음':''))+'</td><td>'+(r.risk===true?'해당':(r.risk==null?'값 없음':''))+'</td></tr>';
     }).join('')+'</tbody></table></div>';
   h+='</div>';
   box.innerHTML=h;
@@ -949,6 +966,7 @@ document.addEventListener('change',function(e){
   if(e.target&&e.target.id==='muDate') loadM2up(e.target.value);
   if(e.target&&e.target.id==='muDn'){ MU_DN=e.target.checked; paintM2up(); }
   if(e.target&&e.target.id==='muOv'){ MU_OV=e.target.checked; paintM2up(); }
+  if(e.target&&e.target.id==='muRk'){ MU_RK=e.target.checked; paintM2up(); }
 });
 
 // ===== 작도 도구 =====

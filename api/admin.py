@@ -90,7 +90,7 @@ def _m2down(date, pre='m2down'):
     if date not in dates: date=dates[-1]
     s=db.collection(pre+'_days').document(date).get()
     doc=s.to_dict() if s.exists else {}
-    out.update({'date':date,'greenSaved':doc.get('greenSaved'),'counts':doc.get('counts') or {},'rows':doc.get('rows') or [],'dayUpdatedAt':doc.get('updatedAt') or ''})
+    out.update({'date':date,'greenSaved':doc.get('greenSaved'),'trackSaved':doc.get('trackSaved'),'counts':doc.get('counts') or {},'rows':doc.get('rows') or [],'dayUpdatedAt':doc.get('updatedAt') or ''})
     return out
 
 class handler(BaseHTTPRequestHandler):
