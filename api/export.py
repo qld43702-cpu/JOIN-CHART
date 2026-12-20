@@ -87,6 +87,57 @@ def _morning(db, lo, hi, lst):
     docs.sort(key=lambda x:(str(x.get('date') or ''),str(x.get('slot') or '')))
     return {'days':docs}
 
+# ===== 점검용(임시) — LS 조회 TR 을 그대로 불러 응답을 돌려준다. 조회 TR 만(주문 경로 없음), 저장·기록 없음 =====
+#  GET /api/export?kind=lsprobe   요청 헤더 X-Probe = JSON
+#      {"tr":"t8410","path":"chart"|"md","body":{…InBlock 인자},"repeat":1,"pages":1,"gap":0}
+#      repeat = 같은 호출을 되풀이(호출 한도 확인)   pages = 이어 받기(연속조회) 쪽 수   gap = 호출 사이 쉬는 초
+#  종목·인자는 주소가 아니라 헤더로 받는다(요청 주소는 서버 기록에 남는다).
+_PROBE_PATH={'chart':'/stock/chart','md':'/stock/market-data'}
+def _lsprobe(headers):
+    import time, requests
+    import analyze as A
+    try: sp=json.loads(headers.get('X-Probe') or '')
+    except Exception: return 400,{'error':'probe'}
+    tr=str(sp.get('tr') or ''); path=_PROBE_PATH.get(sp.get('path')); body=sp.get('body')
+    if not re.match(r'^t\d{4}$',tr) or not path or not isinstance(body,dict): return 400,{'error':'probe'}
+    rep=max(1,min(int(sp.get('repeat') or 1),15)); pages=max(1,min(int(sp.get('pages') or 1),40))
+    gap=max(0.0,min(float(sp.get('gap') or 0),3.0))
+    t0=time.time()
+    try: tk=A.token()
+    except Exception as e: return 200,{'error':'token','msg':str(e)[:200]}
+    tok_ms=round((time.time()-t0)*1000)
+    body=dict(body); cont='N'; ck=''; calls=[]; rows=[]; first=None; last={}; lh={}
+    for i in range(rep if pages==1 else pages):
+        if time.time()-t0>50: break
+        if i and gap: time.sleep(gap)
+        hd={"Content-Type":"application/json; charset=UTF-8","authorization":f"Bearer {tk}","tr_cd":tr,"tr_cont":cont}
+        if ck: hd["tr_cont_key"]=ck
+        s=time.time()
+        try:
+            r=requests.post(A.BASE+path,verify=False,timeout=15,headers=hd,json={tr+'InBlock':body})
+            try: last=r.json()
+            except Exception: last={'_raw':r.text[:300]}
+            lh={'tr_cont':r.headers.get('tr_cont'),'tr_cont_key':r.headers.get('tr_cont_key')}
+            http=r.status_code
+        except Exception as e:
+            last={'_err':str(e)[:200]}; lh={}; http=0
+        rr=last.get(tr+'OutBlock1') if isinstance(last,dict) else None
+        rr=rr if isinstance(rr,list) else []
+        calls.append({'ms':round((time.time()-s)*1000),'http':http,'rsp_cd':last.get('rsp_cd'),'rsp_msg':last.get('rsp_msg'),'rows':len(rr)})
+        if first is None: first=last
+        if pages==1: continue
+        rows.extend(rr)
+        ob=last.get(tr+'OutBlock') or {}
+        nd=str(ob.get('cts_date') or '').strip(); nt=str(ob.get('cts_time') or '').strip()
+        if not rr or not nd or lh.get('tr_cont')!='Y': break
+        if 'cts_date' in body: body['cts_date']=nd
+        if 'cts_time' in body: body['cts_time']=nt
+        cont='Y'; ck=lh.get('tr_cont_key') or ''
+    out={'kind':'lsprobe','token_ms':tok_ms,'total_ms':round((time.time()-t0)*1000),'calls':calls,'head':lh}
+    if pages==1: out['data']=last
+    else: out['out']=(first or {}).get(tr+'OutBlock'); out['last_out']=last.get(tr+'OutBlock'); out['rows']=rows
+    return 200,out
+
 class handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
@@ -94,6 +145,9 @@ class handler(BaseHTTPRequestHandler):
             q=parse_qs(urlparse(self.path).query)
             g=lambda k:(q.get(k) or [''])[0]
             kind=g('kind'); part=g('part'); lst=g('list')=='1'
+            if kind=='lsprobe':
+                st,body=_lsprobe(self.headers)
+                return _send(self,st,body)
             lo=_day(g('from'),'00000000'); hi=_day(g('to'),'99999999')
             if kind not in KINDS: return _send(self,400,{'error':'kind'})
             if lo is None or hi is None or lo>hi: return _send(self,400,{'error':'date'})
