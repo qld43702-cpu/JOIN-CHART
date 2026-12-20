@@ -86,34 +86,39 @@ def _load_kr_market(code):
     mk=sj.get('market','')
     return '.KQ' if '코스닥' in mk else '.KS'
 
-def get_60m_kr(code): return _yahoo_fetch(code+_load_kr_market(code),"2y","60m")
-
-# ===== 한국 주봉·일봉 = LS t8410 (수정주가 적용, KRX — HTS 값과 같은 조합) =====
-# 호출 한도(초당 1건): 이 서버 안에서 1.1초 간격으로 부르고, 한도 오류(IGW00201)면 1.1초 뒤 같은 호출을 다시 한다.
-_LS_LAST=[0.0]
-def _ls_t8410(tk,code,gubun,pages):
-    """gubun '2'=일봉 '3'=주봉. 500봉씩 pages 쪽(이어 받기). 봉이 없으면 None, 끝까지 한도 오류면 예외"""
+# ===== 한국 주봉·일봉 = LS t8410 (수정주가 적용, KRX), 60분봉 = LS t8412 (KRX, 장후 거래 포함) — HTS 값과 같은 조합 =====
+# 호출 한도(TR 마다 초당 1건): 이 서버 안에서 TR 별로 1.1초 간격으로 부르고, 한도 오류(IGW00201)면 1.1초 뒤 같은 호출을 다시 한다.
+_LS_LAST={}
+def _ls_chart(tk,tr,body,pages):
+    """LS 차트 TR(t8410·t8412)을 500봉씩 pages 쪽 이어 받아 OutBlock1 줄을 모은다. 끝까지 한도 오류면 예외"""
     import time
-    rows=[]; cd=""; cont="N"; ck=""
+    rows=[]; cont="N"; ck=""; body=dict(body)
     for _ in range(pages):
         j={}
         for _try in range(6):
-            w=1.1-(time.time()-_LS_LAST[0])
+            w=1.1-(time.time()-_LS_LAST.get(tr,0))
             if w>0: time.sleep(w)
-            _LS_LAST[0]=time.time()
-            hd={"Content-Type":"application/json; charset=UTF-8","authorization":f"Bearer {tk}","tr_cd":"t8410","tr_cont":cont}
+            _LS_LAST[tr]=time.time()
+            hd={"Content-Type":"application/json; charset=UTF-8","authorization":f"Bearer {tk}","tr_cd":tr,"tr_cont":cont}
             if ck: hd["tr_cont_key"]=ck
-            r=requests.post(f"{BASE}/stock/chart",verify=False,timeout=8,headers=hd,
-                json={"t8410InBlock":{"shcode":code,"gubun":gubun,"qrycnt":500,"sdate":"","edate":"99999999","cts_date":cd,"comp_yn":"N","sujung":"Y"}})
+            r=requests.post(f"{BASE}/stock/chart",verify=False,timeout=8,headers=hd,json={tr+"InBlock":body})
             j=r.json()
             if j.get("rsp_cd")!="IGW00201": break
         if j.get("rsp_cd")=="IGW00201": raise _i18n.Msg(230)
-        rr=j.get("t8410OutBlock1") or []
+        rr=j.get(tr+"OutBlock1") or []
         if not rr: break
         rows.extend(rr)
-        nd=str((j.get("t8410OutBlock") or {}).get("cts_date") or "").strip()
-        if r.headers.get("tr_cont")!="Y" or not nd or nd==cd: break
-        cd=nd; cont="Y"; ck=r.headers.get("tr_cont_key") or ""
+        ob=j.get(tr+"OutBlock") or {}
+        nd=str(ob.get("cts_date") or "").strip(); nt=str(ob.get("cts_time") or "").strip()
+        if r.headers.get("tr_cont")!="Y" or not nd or (nd==body.get("cts_date") and nt==body.get("cts_time","")): break
+        body["cts_date"]=nd
+        if "cts_time" in body: body["cts_time"]=nt
+        cont="Y"; ck=r.headers.get("tr_cont_key") or ""
+    return rows
+
+def _ls_t8410(tk,code,gubun,pages):
+    """gubun '2'=일봉 '3'=주봉. 봉이 없으면 None"""
+    rows=_ls_chart(tk,"t8410",{"shcode":code,"gubun":gubun,"qrycnt":500,"sdate":"","edate":"99999999","cts_date":"","comp_yn":"N","sujung":"Y"},pages)
     if not rows: return None
     seen=set(); out=[]
     for x in rows:
@@ -121,6 +126,18 @@ def _ls_t8410(tk,code,gubun,pages):
         seen.add(x['date'])
         out.append({'d':x['date'],'o':float(x['open']),'h':float(x['high']),'l':float(x['low']),'c':float(x['close']),'v':float(x.get('jdiff_vol') or 0)})
     out.sort(key=lambda z:z['d']); return out
+
+def get_60m_kr(tk,code):
+    """60분봉 — LS 가 주는 만큼(약 1년치, 500봉 × 최대 6쪽). 시각(t)은 봉이 끝나는 시각. 장후 거래(~20:00) 봉 포함 → 그날 마지막 종가가 일봉 종가와 같다"""
+    rows=_ls_chart(tk,"t8412",{"shcode":code,"ncnt":60,"qrycnt":500,"nday":"0","sdate":"","edate":"99999999","cts_date":"","cts_time":"","comp_yn":"N"},6)
+    if not rows: return None
+    seen=set(); out=[]
+    for x in rows:
+        k=(x['date'],x['time'])
+        if k in seen: continue
+        seen.add(k)
+        out.append({'d':x['date'],'t':str(x['time']).zfill(6)[:6],'o':float(x['open']),'h':float(x['high']),'l':float(x['low']),'c':float(x['close']),'v':float(x.get('jdiff_vol') or 0)})
+    out.sort(key=lambda z:(z['d'],z['t'])); return out
 
 def _since(bars,years):
     """오늘에서 years 년 전 날짜부터의 봉만"""
@@ -911,11 +928,21 @@ class handler(BaseHTTPRequestHandler):
                 if not code.isdigit() or len(code)!=6:
                     self.wfile.write(json.dumps({'error':_i18n.t(226,_lang)}).encode()); return
                 tk=token(); nm,mk=get_name(tk,code)
-                # 주봉·일봉 = LS t8410, 60분봉 = 야후, 오늘 현재가는 LS t1102로 씌우기
-                day=get_week_kr(tk,code)
-                m60=get_day_kr(tk,code)
-                try: m10=get_60m_kr(code)
-                except Exception: m10=None
+                # 주봉·일봉 = LS t8410, 60분봉 = LS t8412, 오늘 현재가는 LS t1102로 씌우기
+                # 호출 한도가 TR 마다 따로라 60분봉(t8412)은 주봉·일봉(t8410)과 나란히 받는다
+                import threading
+                _h={}
+                def _f60():
+                    try: _h['v']=get_60m_kr(tk,code)
+                    except Exception as _e: _h['e']=_e
+                _th=threading.Thread(target=_f60); _th.start()
+                try:
+                    day=get_week_kr(tk,code)
+                    m60=get_day_kr(tk,code)
+                finally:
+                    _th.join()
+                if 'e' in _h: raise _h['e']
+                m10=_h.get('v')
                 # LS t1102로 오늘 봉(시가/고가/저가/현재가) 씌우기
                 today_bar=get_today_bar_ls(tk,code)
                 today_str=_now_kst().strftime("%Y%m%d")
@@ -951,6 +978,10 @@ class handler(BaseHTTPRequestHandler):
             dd = build_drawings(day, kr=kr) if day and len(day)>=15 else {'error':'데이터 부족'}
             mm = build_drawings(m60, kr=kr) if m60 and len(m60)>=15 else {'error':'데이터 부족'}
             tt = build_drawings(m10, kr=kr) if m10 and len(m10)>=15 else {'error':'데이터 부족'}
+            # 장기(주봉) 탭의 x축·십자선 라벨만 연도를 넣는다: YY/MM (다른 탭 라벨은 그대로)
+            for _r in dd.get('chart',[]):
+                _rd=_r.get('rawd','')
+                if len(_rd)>=6: _r['d']=_rd[2:4]+'/'+_rd[4:6]
             # 위험: ①범위안 ②한 칸 아래 봉에서 끌어옴 ③과거1개
             # 장기(주봉) ← 중기(일봉)
             if 'draws' in dd:
