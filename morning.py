@@ -26,8 +26,9 @@ JOIN-CHART 아침 거래량 겹침 — 평일 09:10(한국) 에 GitHub Actions �
   두 목록 중 하나라도 겹치는 종목만 남겨 회전율이 큰 순으로 쌓는다.
         녹색선 = green_days 의 가장 최근 날짜에서 기본 조건(base)인 종목
         위험선 = track_days 의 가장 최근 날짜에서 위험선 ±5% 안인 종목(새로 뽑힌 pick + 추적 중이라 안 뽑힌 tracking)
-  겹친 종목마다 그 시각 기준으로 다시 계산한다(사이트와 같은 방식 — 야후 봉에 오늘 봉을 현재가로 씌움. api/analyze.py 865~883행):
-        단기 상태 = 15분봉 변곡 10% 상방/하방, 장기 상태 = 일봉 변곡 30% 상방/하방
+  겹친 종목마다 그 시각 기준으로 다시 계산한다(사이트와 같은 방식 — 받은 봉에 오늘 봉을 현재가로 씌움):
+        단기 상태 = 60분봉 변곡 10% 상방/하방, 장기 상태 = 일봉 변곡 30% 상방/하방
+        60분봉 = 웹 단기 탭과 같은 출처·같은 방식(LS t8412. green.py 의 load_ls). 호출 한도(초당 1건) 때문에 종목을 하나씩 차례로 받는다.
         녹색 선 값·선까지 % (녹색선 목록인 종목. green.py 의 calc), 위험선·위험선 대비 % (위험선 목록인 종목. track.py 의 analyze_one)
   날짜마다 문서 하나. 이미 있는 날짜는 건너뛴다. 휴장일·장 시작 전이면 저장하지 않는다.
 
@@ -45,7 +46,7 @@ import green as G
 MIN_VALUE = 0         # 거래대금 하한(억 원). 이 값 미만인 종목은 대상에서 뺀다
 TOPN = 100
 AVG_DAYS = 20         # 평소 대비 배수의 기준: 직전 20거래일
-THR_S = 0.10         # 단기(15분봉) 변곡 기준
+THR_S = 0.10         # 단기(60분봉) 변곡 기준
 OPEN_HM = "0900"
 L_GREEN, L_RISK, L_BOTH = "녹색선", "위험선", "둘 다"
 SLOTS = ("0910", "1400")   # 수집 시각
@@ -86,7 +87,7 @@ def naver_now(market):
 
 
 def with_today(bars, day, price, minute):
-    """야후 봉에 오늘 봉을 현재가로 씌운다 (api/analyze.py 865~883행과 같은 처리. 값은 LS 대신 네이버 현재가)."""
+    """받은 봉에 오늘 봉을 현재가로 씌운다 (사이트가 오늘 봉을 씌우는 것과 같은 처리. 값은 LS 대신 네이버 현재가)."""
     if not bars: return bars
     bars = [b for b in bars if b['d'] <= day]
     if not bars: return bars
@@ -135,7 +136,7 @@ def set_prev(r, d1, day):
 
 
 def one(S, it, day, m15, d1, m60, in_green, in_risk):
-    """한 종목의 줄. 계산하지 못한 값은 None / ''."""
+    """한 종목의 줄. m15 = 단기 판정에 쓰는 60분봉(LS. 이름은 옛 자리 그대로), m60 = 위험선 계산(track.py 의 analyze_one)에 넘기는 60분봉(야후). 계산하지 못한 값은 None / ''."""
     price = it['lclose']
     r = {'code': it['code'], 'name': it['name'], 'market': it['market'], 'vol': int(it['vol']), 'volRank': it['volRank'],
          'turn': it['turn'], 'turnRank': it['turnRank'], 'value': round(it['lval'] / 1e8, 1), 'mcap': round(it['lcap'] / 1e8),
@@ -182,14 +183,18 @@ def collect(read, S=None):
     hit = [x for x in top if x['code'] in gset or x['code'] in rset]
     if S is None: S = T.load_site()
 
+    fetch = G.load_ls() if hit else None
+
     def job(it):
         t = it['code'] + T.suffix(it['market'])
-        return it, T.yfetch(t, "60d", "15m"), T.yfetch(t, "2y", "1d"), T.yfetch(t, "2y", "60m")
+        return it, T.yfetch(t, "2y", "1d"), T.yfetch(t, "2y", "60m")
     rows = []; nofetch = 0
     with ThreadPoolExecutor(max_workers=10) as ex:
-        for it, m15, d1, m60 in ex.map(job, hit):
-            if m15 is None or d1 is None: nofetch += 1
-            rows.append(one(S, it, ldate, m15, d1, m60, it['code'] in gset, it['code'] in rset))
+        got = list(ex.map(job, hit))
+    for it, d1, m60 in got:                                       # LS 호출 한도 때문에 60분봉은 하나씩 차례로
+        m15 = fetch(it['code'])
+        if m15 is None or d1 is None: nofetch += 1
+        rows.append(one(S, it, ldate, m15, d1, m60, it['code'] in gset, it['code'] in rset))
     rows.sort(key=lambda r: r['turnRank'])
     counts = {'green': sum(1 for r in rows if r['lists'] == L_GREEN), 'risk': sum(1 for r in rows if r['lists'] == L_RISK),
               'both': sum(1 for r in rows if r['lists'] == L_BOTH), 'total': len(rows), 'target': len(top),

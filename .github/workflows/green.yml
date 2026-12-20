@@ -3,8 +3,9 @@ name: 녹색선 아래 종목 쌓기
 # 관리자 화면 "녹색선 아래 종목"용. 결과는 Firestore 에만 쌓고 저장소에는 아무것도 남기지 않는다.
 on:
   schedule:
-    # 한국시간 매일 오후 4시 30분 (UTC 07:30), 평일 — track.yml 과 같은 시각
-    - cron: '30 7 * * 1-5'
+    # 한국시간 평일 오후 8시 10분 (UTC 11:10) — 60분봉에 장후 거래 봉(~20:00)이 들어 있어 그날 봉이 다 찬 뒤에 돈다.
+    # LS 호출 한도(초당 1건)를 나눠 쓰는 매일 스캔(daily.yml, 16:30 ~ 19:00쯤)이 끝난 뒤이기도 하다. 200종목에 15분쯤 걸린다.
+    - cron: '10 11 * * 1-5'
   workflow_dispatch:   # 수동 실행 버튼
     inputs:
       date:
@@ -29,10 +30,12 @@ jobs:
           python-version: '3.11'
 
       - name: 라이브러리 설치
-        run: pip install -q firebase-admin
+        run: pip install -q firebase-admin requests
 
       - name: 녹색선 아래 종목 쌓기
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          LS_APP_KEY: ${{ secrets.LS_APP_KEY }}
+          LS_APP_SECRET: ${{ secrets.LS_APP_SECRET }}
           GREEN_DATE: ${{ inputs.date }}
         run: python green.py --date "$GREEN_DATE" ${{ inputs.redo && '--redo' || '' }}

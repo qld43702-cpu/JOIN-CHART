@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-JOIN-CHART 녹색선 아래 종목 — 매일 한 번(평일 장 마감 뒤) GitHub Actions 에서 실행. 관리자 화면 "녹색선 아래 종목"이 읽는 자료를 쌓는다.
+JOIN-CHART 녹색선 아래 종목 — 매일 한 번(평일 저녁 8시 넘어, 장후 거래까지 끝난 뒤) GitHub Actions 에서 실행. 관리자 화면 "녹색선 아래 종목"이 읽는 자료를 쌓는다.
 
-  python green.py                    가장 최근에 끝난 거래일 것을 Firestore 에 쌓는다 (환경변수 FIREBASE_SERVICE_ACCOUNT_JSON)
+  python green.py                    가장 최근에 끝난 거래일 것을 Firestore 에 쌓는다 (환경변수 FIREBASE_SERVICE_ACCOUNT_JSON, LS_APP_KEY, LS_APP_SECRET)
   python green.py --date YYYYMMDD    지난 날짜 것을 쌓는다
   python green.py --redo             그 날짜 것이 이미 있어도 다시 계산해 바꾼다 (손으로 돌릴 때만)
   python green.py --dry 파일.json     Firestore 대신 파일에 쌓는다 (시험용)
@@ -10,15 +10,17 @@ JOIN-CHART 녹색선 아래 종목 — 매일 한 번(평일 장 마감 뒤) Git
 하는 일 (scripts/backtest/below_past_green.py 와 같은 계산)
   대상: 코스피·코스닥 각각 그날 거래량 상위 100종목. ETF·ETN·스팩·우선주·상장 펀드 제외.
         거래량 = 당일 계산은 네이버 목록에 같이 오는 그날 거래량, 지난 날짜는 야후 일봉.
-  단기(15분봉) 탭 기준. 마지막 15분봉의 종가는 그날 정규장 종가(야후 일봉 종가)로 맞춘다(사이트가 LS 현재가로 덮어쓰는 것과 같은 처리).
+  단기(60분봉) 탭 기준. 60분봉은 웹 단기 탭과 같은 출처·같은 방식(LS t8412, api/analyze.py 의 get_60m_kr — 장후 거래 봉 포함)으로 받는다.
+        그 날짜까지의 봉만 쓴다. 종가 = 그날 마지막 60분봉의 종가.
+        LS 호출 한도(초당 1건) 때문에 종목을 하나씩 차례로 받는다(200종목에 15분쯤).
   녹색 선 값 = chart-core.js 841행 fwave(..., PAST_I, PAST_P) 의 현재 봉 위치 값
         시작 (anchor_idx, anchor_price) → 끝 (봉 수 + fut − 1, up_target) 직선.
   기본 조건(base): ① 현재가 < 녹색 선 값  ② 상태 상방  ③ 녹색 선 값 ≤ up_target
-        ④ 최근 변곡(recent_pivot) 봉부터 마지막 봉까지 어떤 15분봉의 고가도 그 봉 위치의 녹색 선 값 이상이 된 적 없음
+        ④ 최근 변곡(recent_pivot) 봉부터 마지막 봉까지 어떤 60분봉의 고가도 그 봉 위치의 녹색 선 값 이상이 된 적 없음
            (닿은 적이 있으면 touched=True, 처음 닿은 봉의 날짜·시각 touchAt). base3 = ①②③ 만 본 것.
   선을 계산한 종목은 조건에 안 맞아도 모두 저장한다. 날짜마다 문서 하나, 이미 있는 날짜는 건너뛴다.
 
-분석 함수는 api/analyze.py 에서 그대로 읽어 실행한다(그 파일은 고치지 않음).
+분석 함수와 60분봉 받기는 api/analyze.py 에서 그대로 읽어 실행한다(그 파일은 고치지 않음).
 저장(Firestore): green_days/{YYYYMMDD} / green_meta/state
 기록(log)에는 건수만 찍는다 — 종목명은 찍지 않는다.
 """
@@ -30,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 import track as T
 
 TOPN = 100
-THR = 0.10            # 단기(15분봉) 변곡 기준
+THR = 0.10            # 단기(60분봉) 변곡 기준
 FUT = 39              # api/analyze.py 938행
 _KST = T._KST
 
@@ -91,11 +93,28 @@ def yahoo_vol(ticker, day):
     return "ERR"
 
 
-def day_close(ticker, day):
-    """그날 정규장 종가 = 야후 일봉 종가. (네이버 일봉 차트의 종가는 정규장 종가와 달라서 쓰지 않는다)"""
-    for b in (T.yfetch(ticker, "1mo", "1d") or []):
-        if b['d'] == day and b['c'] > 0: return float(b['c'])
-    return None
+def load_ls():
+    """api/analyze.py 의 LS 60분봉 받기(웹 단기 탭이 쓰는 것)를 그대로 읽어 온다. 돌려주는 값: 받는 함수(종목코드 → 60분봉 목록, 못 받으면 None)
+    LS 호출 한도(초당 1건)는 읽어 온 함수가 1.1초 간격 + 다시 부르기로 지킨다 — 종목을 하나씩 차례로 부를 것."""
+    import os, ast, requests, urllib3
+    urllib3.disable_warnings()
+    tree = ast.parse(open(os.path.join(T.ROOT, "api", "analyze.py"), encoding="utf-8").read())
+    funcs = ("token", "_ls_chart", "get_60m_kr"); names = ("BASE", "_LS_LAST", "_token_cache")
+    nodes = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name in funcs)
+             or (isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and n.targets[0].id in names)]
+    assert len(nodes) == len(funcs) + len(names)
+    mod = ast.Module(body=nodes, type_ignores=[]); ast.fix_missing_locations(mod)
+    class _Msg(Exception): pass
+    ns = {'requests': requests, 'os': os, '_i18n': type('_I', (), {'Msg': _Msg})}
+    exec(compile(mod, "analyze_ls", "exec"), ns)
+    try: ns['token']()
+    except Exception: raise RuntimeError("LS 토큰을 받지 못함 (LS_APP_KEY / LS_APP_SECRET 확인)") from None   # 값은 찍지 않는다
+    def fetch(code):
+        for attempt in range(3):
+            try: return ns['get_60m_kr'](ns['token'](), code)
+            except Exception: time.sleep(3 * (attempt + 1))
+        return None
+    return fetch
 
 
 def zig_down(cc, thr):
@@ -112,9 +131,9 @@ def zig_down(cc, thr):
 
 
 def calc(S, it, m15, close, day):
-    """한 종목. 선을 계산하지 못하면 (None, 까닭)"""
+    """한 종목. m15 = 60분봉(이름은 옛 자리 그대로). 선을 계산하지 못하면 (None, 까닭)"""
     m15 = [b for b in (m15 or []) if b['d'] <= day]
-    if len(m15) < 15 or m15[-1]['d'] != day: return None, '15분봉 부족'
+    if len(m15) < 15 or m15[-1]['d'] != day: return None, '60분봉 부족'
     if close is None: return None, '종가 없음'
     m15[-1] = dict(m15[-1]); m15[-1]['c'] = close
     if close > m15[-1]['h']: m15[-1]['h'] = close
@@ -172,10 +191,11 @@ def main():
     ldate = collections.Counter(x['ldate'] for mk in lists for x in lists[mk] if x['ldate']).most_common(1)[0][0]
     live = day is None or day == ldate                   # 목록의 거래량이 곧 그날 거래량인가
     if day is None: day = ldate
-    # 장이 끝났는지는 시각으로 본다 (네이버 장 상태는 정규장이 끝난 16:45 에도 OPEN 이어서 12/1 예약 실행이 저장하지 않고 끝났음)
+    # 그날 봉이 끝났는지는 시각으로 본다 (네이버 장 상태는 정규장이 끝난 16:45 에도 OPEN 이어서 12/1 예약 실행이 저장하지 않고 끝났음)
+    # 60분봉에는 장후 거래 봉(~20:00)이 들어 있어 저녁 8시 전에는 그날 봉이 다 차지 않는다
     nowk = _dt.datetime.now(_KST)
-    if live and day == nowk.strftime("%Y%m%d") and nowk.strftime("%H%M") < "1540":
-        print(f"장중이라 {day} 자료가 아직 끝나지 않음 — 저장하지 않고 끝냄"); return
+    if live and day == nowk.strftime("%Y%m%d") and nowk.strftime("%H%M") < "2000":
+        print(f"저녁 8시 전이라 {day} 60분봉이 아직 끝나지 않음 — 저장하지 않고 끝냄"); return
 
     st = T.FileStore(dry) if dry else T.FireStore()
     if day in st.all('green_meta').get('dates', {}).get('list', []) and not redo:
@@ -205,22 +225,21 @@ def main():
             x['volRank'] = rank; items.append(x)
 
     S = T.load_site()
+    try: fetch = load_ls()
+    except RuntimeError as e: raise SystemExit(f"{e} — 저장하지 않고 끝냄")
 
-    def job(it):
-        m15 = T.yfetch(it['code'] + T.suffix(it['market']), "60d", "15m")
-        close = day_close(it['code'] + T.suffix(it['market']), day)
-        if close is None and live and it['ldate'] == day: close = it['lclose']
-        return it, m15, close
-
-    rows = []; why = collections.Counter(); nofetch = 0
-    with ThreadPoolExecutor(max_workers=4) as ex:
-        for it, m15, close in ex.map(job, items):
-            if m15 is None: nofetch += 1
-            r, w = calc(S, it, m15, close, day)
-            if r: rows.append(r)
-            else: why[w] += 1
+    rows = []; why = collections.Counter(); nofetch = 0; t0 = time.time()
+    for it in items:                                     # LS 호출 한도 때문에 하나씩 차례로
+        m60 = fetch(it['code'])
+        if m60 is None: nofetch += 1
+        upto = [b for b in (m60 or []) if b['d'] <= day]
+        close = upto[-1]['c'] if upto and upto[-1]['d'] == day else None      # 그날 마지막 60분봉의 종가
+        r, w = calc(S, it, m60, close, day)
+        if r: rows.append(r)
+        else: why[w] += 1
+    print(f"60분봉 받기·계산: {len(items)}종목 {int(time.time() - t0)}초", flush=True)
     if nofetch > len(items) * 0.1 or len(rows) < len(items) * 0.5:
-        raise SystemExit(f"15분봉을 받지 못한 종목 {nofetch}개, 계산한 종목 {len(rows)}개 — 저장하지 않고 끝냄")
+        raise SystemExit(f"60분봉을 받지 못한 종목 {nofetch}개, 계산한 종목 {len(rows)}개 — 저장하지 않고 끝냄")
 
     rows.sort(key=lambda r: -r['vol'])
     def cnt(fn): return {'kospi': sum(1 for r in rows if r['market'] == "코스피" and fn(r)), 'kosdaq': sum(1 for r in rows if r['market'] == "코스닥" and fn(r))}

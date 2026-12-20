@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1797190000 -->
+<!-- BUILD:1797766581 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -886,7 +886,7 @@ function paintM2down(){
     +'<div class="sbar"><select id="mdDate">'+MD.dates.map(function(d){return '<option value="'+esc(d)+'"'+(d===MD.date?' selected':'')+'>'+esc(trDay(d))+'</option>';}).join('')+'</select></div></div>';
   h+='<div class="card"><div class="mfilter" style="align-items:center">'
     +'<label style="display:inline-flex;align-items:center;gap:8px;font-size:15px;font-weight:600;color:#2f4257;cursor:'+(noGreen?'default':'pointer')+'">'
-    +'<input type="checkbox" id="mdOv"'+(only?' checked':'')+(noGreen?' disabled':'')+' style="width:18px;height:18px"> 15분 녹색선 아래 종목과 겹치는 것만</label>'
+    +'<input type="checkbox" id="mdOv"'+(only?' checked':'')+(noGreen?' disabled':'')+' style="width:18px;height:18px"> 60분 녹색선 아래 종목과 겹치는 것만</label>'
     +'<span class="tr-note" style="margin-top:0">'+(noGreen?'이 날짜는 녹색선 목록 없음':'전체 '+all.length+'개 중 겹침 '+nOv+'개')+'</span>'
     +'<label style="display:inline-flex;align-items:center;gap:8px;margin-left:16px;font-size:15px;font-weight:600;color:#2f4257;cursor:'+(noShape?'default':'pointer')+'">'
     +'<input type="checkbox" id="mdSh"'+(onlySh?' checked':'')+(noShape?' disabled':'')+' style="width:18px;height:18px"> 상향 모양도 있는 것만</label>'
@@ -947,7 +947,7 @@ function paintM2up(){
   h+='<div class="card"><div class="mfilter" style="align-items:center">'
     +'<label style="'+lab+'cursor:pointer"><input type="checkbox" id="muDn"'+(MU_DN?' checked':'')+' style="width:18px;height:18px"> 2일선 하향 조건도 있는 것만</label>'
     +'<span class="tr-note" style="margin-top:0">전체 '+all.length+'개 중 '+nDn+'개</span>'
-    +'<label style="'+lab+'margin-left:16px;cursor:'+(noGreen?'default':'pointer')+'"><input type="checkbox" id="muOv"'+(onlyOv?' checked':'')+(noGreen?' disabled':'')+' style="width:18px;height:18px"> 15분 녹색선 아래 종목과 겹치는 것만</label>'
+    +'<label style="'+lab+'margin-left:16px;cursor:'+(noGreen?'default':'pointer')+'"><input type="checkbox" id="muOv"'+(onlyOv?' checked':'')+(noGreen?' disabled':'')+' style="width:18px;height:18px"> 60분 녹색선 아래 종목과 겹치는 것만</label>'
     +'<span class="tr-note" style="margin-top:0">'+(noGreen?'이 날짜는 녹색선 목록 없음':'전체 '+all.length+'개 중 '+nOv+'개')+'</span>'
     +'<label style="display:inline-flex;align-items:center;gap:8px;margin-left:16px;font-size:15px;font-weight:600;color:#2f4257;cursor:'+(unoRisk?'default':'pointer')+'">'
     +'<input type="checkbox" id="muRk"'+(uonlyRk?' checked':'')+(unoRisk?' disabled':'')+' style="width:18px;height:18px"> 위험선 근처 종목과 겹치는 것만</label>'

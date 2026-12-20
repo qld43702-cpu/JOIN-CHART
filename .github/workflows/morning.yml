@@ -53,11 +53,13 @@ jobs:
           python-version: '3.11'
 
       - name: 라이브러리 설치
-        run: pip install -q firebase-admin
+        run: pip install -q firebase-admin requests
 
       - name: 아침 거래량 겹침 쌓기
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          LS_APP_KEY: ${{ secrets.LS_APP_KEY }}
+          LS_APP_SECRET: ${{ secrets.LS_APP_SECRET }}
           EVENT: ${{ github.event_name }}
           CRON: ${{ github.event.schedule }}
           IN_SLOT: ${{ inputs.slot }}
