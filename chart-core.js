@@ -173,8 +173,10 @@ function render(x){
   var html='';
   var priceStr = fmtCur(d.cur);
   // 등락: 차트 마지막 봉 시가 대비 현재가 (전일종가 기준 근사)
-  var _lastBar = (d.chart&&d.chart.length)?d.chart[d.chart.length-1]:null;
-  var _prevClose = (d.chart&&d.chart.length>=2)?d.chart[d.chart.length-2].c:(_lastBar?_lastBar.o:d.cur);
+  // 주식 화면: 셋째 탭이 주봉이라 전일 종가는 일봉(둘째 탭 자리 '60분')에서 읽는다. 선물 화면은 그대로.
+  var _dc = (!JC_FO&&t60&&t60.chart&&t60.chart.length)?t60.chart:d.chart;
+  var _lastBar = (_dc&&_dc.length)?_dc[_dc.length-1]:null;
+  var _prevClose = (_dc&&_dc.length>=2)?_dc[_dc.length-2].c:(_lastBar?_lastBar.o:d.cur);
   var _chg = (d.cur||0)-_prevClose;
   var _chgPct = _prevClose>0?(_chg/_prevClose*100):0;
   var _upColor = _chg>0?(JC_C?JC_C.up:'#e24b4a'):(_chg<0?(JC_C?JC_C.dn:'#378add'):'#5a6b7d');

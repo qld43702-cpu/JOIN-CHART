@@ -33,9 +33,9 @@ def is_us(code):
     c=(code or "").strip().upper()
     return bool(c) and not c.isdigit() and all(ch.isalnum() or ch in '.-' for ch in c)
 
+def get_week_jp(code): return _yahoo_week(code+".T")
 def get_day_jp(code):  return _yahoo_fetch(code+".T","2y","1d")
 def get_60m_jp(code):  return _yahoo_fetch(code+".T","2y","60m")
-def get_15m_jp(code):  return _yahoo_fetch(code+".T","60d","15m")
 def get_name_jp(ticker):
     try:
         r=requests.get(f"{YBASE}/{ticker}.T",headers=YHEAD,timeout=8,params={"range":"5d","interval":"1d"})
@@ -61,12 +61,24 @@ def _yahoo_fetch(ticker, rng, interval):
             dt=datetime.datetime.fromtimestamp(ts[i], _KST)
             row={'d':dt.strftime("%Y%m%d"),'o':float(o[i] or c[i]),'h':float(h[i] or c[i]),
                  'l':float(l[i] or c[i]),'c':float(c[i]),'v':float(v[i] or 0)}
-            if interval!="1d": row['t']=dt.strftime("%H%M%S")
+            if interval not in ("1d","1wk"): row['t']=dt.strftime("%H%M%S")
             out.append(row)
         return out if out else None
     except Exception:
         return None
 
+def _week_of(d):
+    """'YYYYMMDD' → (연도, 주 번호). 같은 주인지 비교용"""
+    y,w,_=_dt.date(int(d[:4]),int(d[4:6]),int(d[6:8])).isocalendar()
+    return (y,w)
+
+def _yahoo_week(ticker):
+    """야후 주봉 10년. 야후는 끝에 지금 시세 봉을 하나 더 붙여 준다(이번 주 봉과 같은 주) → 같은 주 봉이 둘이면 뒤의 것을 뺀다"""
+    out=_yahoo_fetch(ticker,"10y","1wk")
+    if out and len(out)>=2 and _week_of(out[-1]['d'])==_week_of(out[-2]['d']): out.pop()
+    return out
+
+def get_week_us(ticker): return _yahoo_week(ticker)
 def get_day_us(ticker): return _yahoo_fetch(ticker,"2y","1d")
 
 def _load_kr_market(code):
@@ -74,9 +86,50 @@ def _load_kr_market(code):
     mk=sj.get('market','')
     return '.KQ' if '코스닥' in mk else '.KS'
 
-def get_day_kr(code): return _yahoo_fetch(code+_load_kr_market(code),"2y","1d")
 def get_60m_kr(code): return _yahoo_fetch(code+_load_kr_market(code),"2y","60m")
-def get_15m_kr(code): return _yahoo_fetch(code+_load_kr_market(code),"60d","15m")
+
+# ===== 한국 주봉·일봉 = LS t8410 (수정주가 적용, KRX — HTS 값과 같은 조합) =====
+# 호출 한도(초당 1건): 이 서버 안에서 1.1초 간격으로 부르고, 한도 오류(IGW00201)면 1.1초 뒤 같은 호출을 다시 한다.
+_LS_LAST=[0.0]
+def _ls_t8410(tk,code,gubun,pages):
+    """gubun '2'=일봉 '3'=주봉. 500봉씩 pages 쪽(이어 받기). 봉이 없으면 None, 끝까지 한도 오류면 예외"""
+    import time
+    rows=[]; cd=""; cont="N"; ck=""
+    for _ in range(pages):
+        j={}
+        for _try in range(6):
+            w=1.1-(time.time()-_LS_LAST[0])
+            if w>0: time.sleep(w)
+            _LS_LAST[0]=time.time()
+            hd={"Content-Type":"application/json; charset=UTF-8","authorization":f"Bearer {tk}","tr_cd":"t8410","tr_cont":cont}
+            if ck: hd["tr_cont_key"]=ck
+            r=requests.post(f"{BASE}/stock/chart",verify=False,timeout=8,headers=hd,
+                json={"t8410InBlock":{"shcode":code,"gubun":gubun,"qrycnt":500,"sdate":"","edate":"99999999","cts_date":cd,"comp_yn":"N","sujung":"Y"}})
+            j=r.json()
+            if j.get("rsp_cd")!="IGW00201": break
+        if j.get("rsp_cd")=="IGW00201": raise _i18n.Msg(230)
+        rr=j.get("t8410OutBlock1") or []
+        if not rr: break
+        rows.extend(rr)
+        nd=str((j.get("t8410OutBlock") or {}).get("cts_date") or "").strip()
+        if r.headers.get("tr_cont")!="Y" or not nd or nd==cd: break
+        cd=nd; cont="Y"; ck=r.headers.get("tr_cont_key") or ""
+    if not rows: return None
+    seen=set(); out=[]
+    for x in rows:
+        if x['date'] in seen: continue
+        seen.add(x['date'])
+        out.append({'d':x['date'],'o':float(x['open']),'h':float(x['high']),'l':float(x['low']),'c':float(x['close']),'v':float(x.get('jdiff_vol') or 0)})
+    out.sort(key=lambda z:z['d']); return out
+
+def _since(bars,years):
+    """오늘에서 years 년 전 날짜부터의 봉만"""
+    if not bars: return bars
+    n=_now_kst(); lo="%04d%02d%02d"%(n.year-years,n.month,n.day)
+    return [b for b in bars if b['d']>=lo] or None
+
+def get_week_kr(tk,code): return _since(_ls_t8410(tk,code,"3",2),10)   # 주봉 10년 (500봉 × 2쪽)
+def get_day_kr(tk,code):  return _since(_ls_t8410(tk,code,"2",1),2)    # 일봉 2년 (500봉 × 1쪽)
 
 def get_cur_ls(tk,code):
     try:
@@ -834,51 +887,58 @@ class handler(BaseHTTPRequestHandler):
             if _hit and _t.time() < _hit["exp"]:
                 if _sample: self.wfile.write(_sample_bytes(_hit)); return
                 self.wfile.write(_hit["data"] if _st=='active' else _preview_bytes(_hit,_st)); return
+            # ===== 세 탭의 봉: 장기 = 주봉, 중기 = 일봉, 단기 = 60분봉 =====
+            # 변수·응답 키의 이름은 옛 자리 그대로 쓴다: day·'일봉' = 장기(주봉), m60·'60분' = 중기(일봉), m10·'10분' = 단기(60분봉)
             if is_jp(code):
                 # ===== 일본 주식 (야후, .T) =====
                 nm,mk=get_name_jp(code)
-                day=get_day_jp(code)
-                try: m60=get_60m_jp(code)
+                day=get_week_jp(code)
+                try: m60=get_day_jp(code)
                 except Exception: m60=None
-                try: m10=get_15m_jp(code)
+                try: m10=get_60m_jp(code)
                 except Exception: m10=None
             elif is_us(code):
                 # ===== 미국 주식 (야후) =====
                 tkr=code.upper()
                 nm,mk=get_name_us(tkr)
-                day=get_day_us(tkr)
-                try: m60=get_min_us(tkr,"60m")
+                day=get_week_us(tkr)
+                try: m60=get_day_us(tkr)
                 except Exception: m60=None
-                try: m10=get_min_us(tkr,"15m")
+                try: m10=get_min_us(tkr,"60m")
                 except Exception: m10=None
             else:
                 # ===== 한국 주식 (LS) =====
                 if not code.isdigit() or len(code)!=6:
                     self.wfile.write(json.dumps({'error':_i18n.t(226,_lang)}).encode()); return
                 tk=token(); nm,mk=get_name(tk,code)
-                # 일봉/60분/15분 = 야후 (지연 낮음), 오늘 현재가만 LS t1102로 씌우기
-                day=get_day_kr(code)
-                try: m60=get_60m_kr(code)
-                except Exception: m60=None
-                try: m10=get_15m_kr(code)
+                # 주봉·일봉 = LS t8410, 60분봉 = 야후, 오늘 현재가는 LS t1102로 씌우기
+                day=get_week_kr(tk,code)
+                m60=get_day_kr(tk,code)
+                try: m10=get_60m_kr(code)
                 except Exception: m10=None
                 # LS t1102로 오늘 봉(시가/고가/저가/현재가) 씌우기
                 today_bar=get_today_bar_ls(tk,code)
-                if today_bar:
-                    today_str=_now_kst().strftime("%Y%m%d")
-                    # 일봉에 씌우기
+                today_str=_now_kst().strftime("%Y%m%d")
+                # 오늘 장이 열렸을 때만 씌운다: 받은 일봉이나 60분봉에 오늘 날짜 봉이 있는 날 (주말·휴장일에는 봉을 덧붙이지 않는다)
+                _open_today=bool((m60 and m60[-1].get('d','')==today_str) or (m10 and m10[-1].get('d','')==today_str))
+                if today_bar and _open_today:
+                    def _over(b):
+                        b['c']=today_bar['c']
+                        if today_bar['h']>b.get('h',0): b['h']=today_bar['h']
+                        if today_bar['l']>0 and today_bar['l']<b.get('l',999999999): b['l']=today_bar['l']
+                        if today_bar['o']>0 and b.get('o',0)==0: b['o']=today_bar['o']
+                    # 일봉에 씌우기 (오늘 봉이 이미 있으면 값만, 없으면 하나 붙임)
+                    if m60:
+                        if m60[-1].get('d','')!=today_str: m60.append(dict(today_bar))
+                        else: _over(m60[-1])
+                    # 주봉에 씌우기 (이번 주 봉이 이미 있으면 값만, 없으면 하나 붙임)
                     if day:
-                        if day[-1].get('d','')!=today_str:
-                            day.append(today_bar)
-                        else:
-                            day[-1]['c']=today_bar['c']
-                            if today_bar['h']>day[-1].get('h',0): day[-1]['h']=today_bar['h']
-                            if today_bar['l']>0 and today_bar['l']<day[-1].get('l',999999999): day[-1]['l']=today_bar['l']
-                            if today_bar['o']>0 and day[-1].get('o',0)==0: day[-1]['o']=today_bar['o']
-                    # 15분봉에 씌우기
+                        if _week_of(day[-1]['d'])!=_week_of(today_str): day.append(dict(today_bar))
+                        else: _over(day[-1])
+                    # 60분봉에 씌우기
                     if m10:
                         if m10[-1].get('d','')!=today_str:
-                            m10.append(today_bar)
+                            m10.append(dict(today_bar))
                         else:
                             m10[-1]['c']=today_bar['c']
             # 셋 다 데이터가 없을 때만 차단. 하나라도 있으면 보여줌 (신규상장주는 단기/중기만 가능)
@@ -891,13 +951,14 @@ class handler(BaseHTTPRequestHandler):
             dd = build_drawings(day, kr=kr) if day and len(day)>=15 else {'error':'데이터 부족'}
             mm = build_drawings(m60, kr=kr) if m60 and len(m60)>=15 else {'error':'데이터 부족'}
             tt = build_drawings(m10, kr=kr) if m10 and len(m10)>=15 else {'error':'데이터 부족'}
-            # 일봉 위험: ①범위안 ②60분끌어옴 ③과거1개  (60분 all_risks 참조하므로 먼저)
+            # 위험: ①범위안 ②한 칸 아래 봉에서 끌어옴 ③과거1개
+            # 장기(주봉) ← 중기(일봉)
             if 'draws' in dd:
                 resolve_risk(dd, mm if 'draws' in mm else None)
-            # 60분 자체 위험
+            # 중기(일봉) ← 단기(60분봉)
             if 'draws' in mm:
-                resolve_risk(mm, None)
-            # 10분 자체 위험
+                resolve_risk(mm, tt if 'draws' in tt else None)
+            # 단기(60분봉) 자체 위험
             if 'draws' in tt:
                 resolve_risk(tt, None)
             # 패턴 분석 (일봉 과거 작도 기반)
@@ -946,11 +1007,8 @@ class handler(BaseHTTPRequestHandler):
                 try:
                     mm['projection'] = build_projection(mm['chart'], mm['draws'], risk60, fut=52, market=mk, period='month', all_risks=mm.get('all_risks'))
                     if mm['projection']:
-                        # 60분봉 자체 작도 교차점을 sr로
-                        sr60=[]
-                        for dr in mm.get('draws',[]):
-                            if dr.get('yc') and dr['yc']>0: sr60.append(round(dr['yc'],2))
-                        mm['projection']['sr_levels'] = sorted(set(sr60))
+                        # 중기(일봉)도 한 칸 아래 봉(60분봉)의 지지/저항을 sr로 — 장기(주봉)가 일봉 것을 쓰는 것과 같은 방식
+                        mm['projection']['sr_levels'] = sr10
                 except Exception as pe:
                     mm['projection'] = None
             # all_risks 정리(용량) — projection 다 만든 후
