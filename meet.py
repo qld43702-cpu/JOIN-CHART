@@ -9,47 +9,49 @@ JOIN-CHART 녹색선 만남 — 평일 저녁 9시 20분, GitHub Actions(meet.ym
   python meet.py --dry 파일.json     Firestore 대신 파일에 쌓는다 (시험용)
 
 무엇을 찾는가
-  과거 녹색선과 현재 녹색선이 앞에서(미래에) 만나는 종목. 두 선은 각자 자기 기울기로 뻗는 독립된 직선으로 본다.
-  만나는 자리의 가격 = 교차 목표가. 60분봉 · 일봉 · 주봉 각각 따로 계산한다(웹의 단기 · 중기 · 장기 탭과 같은 봉, 같은 계산).
+  화면의 두 녹색선(진한 선 · 흐린 선)이 모두 위로 향하고, 그 끝인 상승 목표가까지 아직 많이 남은 종목.
+  60분봉 · 일봉 · 주봉 각각 따로 계산한다(웹의 단기 · 중기 · 장기 탭과 같은 봉, 같은 계산).
 
-두 선 (봉 종류마다)
-  현재 선: 차트의 진한 녹색 점선. 최근 변곡점(MAIN_I, 값은 그 봉의 2일선) → (봉 수 + fut − 1, up_target) 직선의 봉당 기울기.
-  과거 선: 과거 시작점(PAST_I = anchor_idx, 값은 anchor_price)에서 출발. 기울기는 그 점이 처음 메인 시작점(최근 변곡점)으로 잡힌 봉까지만
-           잘라 같은 계산을 돌렸을 때의 녹색선(그때의 메인 시작점 → 그때의 미래 끝 · up_target) 봉당 기울기.
-           처음 잡힌 봉 = 그 변곡이 확정된 봉(종가 ZigZag 가 기준 % 만큼 되돌린 첫 봉). 자른 계산의 최근 변곡점이 그 점과 같은지 확인하고, 다르면 구하지 못한 것으로 센다.
-  과거 시작점이 따로 없으면(흐린 선이 없으면) 대상이 아니다.
+두 선 (봉 종류마다, 화면 그대로 — chart-core.js 696~719 · 839 · 843)
+  현재 선: 진한 녹색 점선. 최근 변곡(값은 그 봉의 2일선) → 미래 마지막 봉(봉 수 + fut − 1)의 상승 목표가(up_target).
+  과거 선: 흐린 녹색 점선. 직전 변곡(anchor_idx, 값은 anchor_price) → 같은 봉, 같은 목표가.
+  목표가 = 화면의 상승 목표가(up_target).
 
 통과 조건 (차례로, 모두)
-  ① 두 기울기가 모두 0 보다 크다  ② 마지막 봉보다 뒤에서 만난다  ③ 교차 목표가 ÷ 현재가 − 1 >= 30%
-  ④ 현재 선의 시작점 이후로 고가가 교차 목표가에 닿은 적이 없다  ⑤ 그 봉의 판정(chart-core.js judgeDir)이 상방
+  ① 흐린 선이 있다  ② 목표가가 현재 선의 시작 가격보다 높고 과거 선의 시작 가격보다도 높다  ③ 목표가 ÷ 현재가 − 1 >= 30%
+  ④ 현재 선이 출발한 봉 이후로 고가가 목표가에 닿은 적이 없다  ⑤ 그 봉의 판정(chart-core.js judgeDir)이 상방
 
 함께 쌓는 값
   기울기(하루 %) = 봉당 기울기 ÷ 그 선의 시작 가격 × 100 × 하루 봉 수 (60분봉 = 최근 20거래일의 하루 봉 수 가운데값, 일봉 1, 주봉 1/5)
-  만나는 때까지 남은 봉 수 · 거래일 수, 위험선(dn_target)과 현재가가 위험선보다 몇 % 위인지,
-  지난 20거래일의 2일선 하향 신호 횟수 · 상향 모양 횟수 (m2down.py 의 signal_days · shape_days 그대로, 네이버 일봉)
+  위험선(dn_target)과 현재가가 위험선보다 몇 % 위인지,
+  지난 20거래일의 2일선 하향 신호 횟수 · 상향 모양 횟수 (m2down.py 의 signal_days · shape_days 그대로, 네이버 일봉),
+  거래량 상위인지 · 거래대금 상위인지와 시장 안에서의 각 순위.
 
-대상: m2down.py 와 같은 그날 200종목(코스피 · 코스닥 거래량 상위 100씩). m2down.targets 를 그대로 부른다.
+대상 (이 메뉴만): 그날 거래량 상위(코스피 100 + 코스닥 100)와 거래대금 상위(코스피 100 + 코스닥 100)를 합친 종목 전부.
+    빼는 종목은 green.py 의 keep() 그대로. 당일은 네이버 시가총액 목록의 거래량 · 거래대금 칸, 지난 날짜는 야후 일봉의 거래량 · 종가 × 거래량.
 봉: api/analyze.py 의 get_week_kr · get_day_kr · get_60m_kr 를 그대로 읽어 부른다(그 파일은 고치지 않음). 오늘 봉 덮어쓰기(t1102)는 하지 않는다(저녁에 돌아 봉이 끝난 뒤).
     주봉의 그 주 봉은 그 날짜까지의 일봉으로 만든다(지난 날짜를 쌓을 때 그 뒤 날짜가 섞이지 않게).
     LS 호출 한도(TR 마다 초당 1건) 때문에 종목을 하나씩 차례로 받는다.
 저장(Firestore): meet_days/{YYYYMMDD} / meet_meta/dates · state.  통과한 줄만 쌓는다(한 줄 = 종목 + 봉 종류). 단계별 건수는 counts 에.
 기록(log)에는 건수만 찍는다 — 종목명·종목코드는 찍지 않는다.
 """
-import sys, re, time, math, statistics, threading
+import sys, re, json, time, math, statistics, threading, collections
+import urllib.request, urllib.error
 import datetime as _dt
 from concurrent.futures import ThreadPoolExecutor
 
 import track as T
 import green as G
 import m2down as M
+import morning as MO
 
-PCT = 0.30            # 교차 목표가까지 남은 폭
+PCT = 0.30            # 목표가까지 남은 폭
 SIGDAYS = 20          # 신호 횟수를 세는 거래일 수
+TOPN = G.TOPN         # 시장마다 거래량 상위 100, 거래대금 상위 100
 _KST = T._KST
 # 봉 종류: (저장 이름, analyze.py 가 build_projection 에 주는 fut, period)
 TFS = (('60', 39, 'week'), ('D', 52, 'month'), ('W', 63, 'quarter'))
-THR = {'week': 0.10, 'month': 0.20, 'quarter': 0.30}
-STAGES = ('calc', 'past', 'slope', 'up2', 'future', 'pct30', 'noTouch', 'final')
+STAGES = ('calc', 'past', 'above', 'pct30', 'noTouch', 'final')
 
 
 def load_ls():
@@ -187,26 +189,70 @@ def judge(pj, draws):
     return 'up' if (u and not d) else ('dn' if (d and not u) else 'flat')
 
 
-# ───────────── 과거 선 기울기 ─────────────
-def confirm_bar(cc, thr):
-    """build_projection 의 _pivots 와 같은 규칙으로 (직전 변곡, 최근 변곡, 직전 변곡이 확정된 봉). 변곡이 모자라면 기준을 낮춰 다시 찾는 것도 같다."""
-    def piv(t):
-        pv = [0]; cf = [None]; tr = 1; ex = cc[0]; exi = 0
-        for i in range(1, len(cc)):
-            p = cc[i]
-            if tr == 1:
-                if p > ex: ex = p; exi = i
-                elif ex > 0 and (ex - p) / ex >= t: pv.append(exi); cf.append(i); tr = -1; ex = p; exi = i
-            else:
-                if p < ex: ex = p; exi = i
-                elif ex > 0 and (p - ex) / ex >= t: pv.append(exi); cf.append(i); tr = 1; ex = p; exi = i
-        return pv, cf
-    for f in (1, 0.6, 0.35, 0.2):
-        pv, cf = piv(thr * f)
-        if len(pv) >= 2: return pv[-2], pv[-1], cf[-2]
-    return None, None, None
+# ───────────── 대상 ─────────────
+def yahoo_day(ticker, day):
+    """지난 날짜의 일봉 (거래량, 종가). 없으면 None, 받지 못하면 'ERR'  (green.py 의 yahoo_vol 과 같은 주소)"""
+    url = f"{T.YBASE}/{ticker}?range=1mo&interval=1d&includePrePost=false"
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=T.YHEAD), timeout=12) as r:
+                j = json.loads(r.read().decode("utf-8"))
+            res = (j.get("chart", {}).get("result") or [None])[0]
+            if not res: return None
+            ts = res.get("timestamp", []) or []; q = res["indicators"]["quote"][0]
+            v = q.get("volume", []); c = q.get("close", [])
+            for i, t in enumerate(ts):
+                if _dt.datetime.fromtimestamp(t, _KST).strftime("%Y%m%d") == day and i < len(v) and v[i] is not None:
+                    return float(v[i]), (float(c[i]) if i < len(c) and c[i] is not None else None)
+            return None
+        except urllib.error.HTTPError as e:
+            if e.code == 404: return None                # 야후에 없는 종목
+            time.sleep(1.5 * (attempt + 1))
+        except Exception:
+            time.sleep(1.5 * (attempt + 1))
+    return "ERR"
 
 
+def targets(day):
+    """그날 거래량 상위(코스피 100 + 코스닥 100)와 거래대금 상위(코스피 100 + 코스닥 100)를 합친 종목.
+    종목마다 volRank · valRank(시장 안 순위), volTop · valTop(상위 100 안인가). 돌려주는 값: (대상, 날짜, 당일 계산인가)"""
+    lists = {mk: MO.naver_now(mk) for mk in ("코스피", "코스닥")}
+    ldate = collections.Counter(x['ldate'] for mk in lists for x in lists[mk] if x['ldate']).most_common(1)[0][0]
+    live = day is None or day == ldate
+    if day is None: day = ldate
+    uni = [x for mk in lists for x in lists[mk] if G.keep(x)]
+    if live:
+        for x in uni:
+            x['vol'] = x['lvol'] if x['ldate'] == day else None
+            x['val'] = x['lval'] if x['ldate'] == day else None
+    else:
+        tick = lambda x: x['code'] + T.suffix(x['market'])
+        with ThreadPoolExecutor(max_workers=12) as ex:
+            got = list(ex.map(lambda x: yahoo_day(tick(x), day), uni))
+        for _ in range(2):
+            bad = [i for i, v in enumerate(got) if v == "ERR"]
+            if not bad: break
+            time.sleep(5)
+            for i in bad: got[i] = yahoo_day(tick(uni[i]), day)
+        nbad = sum(1 for v in got if v == "ERR")
+        if nbad > len(uni) * 0.02: raise SystemExit(f"거래량을 받지 못한 종목 {nbad}개 — 저장하지 않고 끝냄")
+        for x, v in zip(uni, got):
+            ok = isinstance(v, tuple)
+            x['vol'] = v[0] if ok else None
+            x['val'] = v[0] * v[1] if (ok and v[1]) else None
+    items = []
+    for mk in ("코스피", "코스닥"):
+        sub = [x for x in uni if x['market'] == mk]
+        for key, rk, tp in (('vol', 'volRank', 'volTop'), ('val', 'valRank', 'valTop')):
+            s = sorted([x for x in sub if x[key]], key=lambda x: -x[key])
+            if len(s) < TOPN: raise SystemExit(f"{mk} {'거래량' if key == 'vol' else '거래대금'} 있는 종목 {len(s)}개 — 저장하지 않고 끝냄")
+            for x in sub: x[rk] = None; x[tp] = False
+            for i, x in enumerate(s, 1): x[rk] = i; x[tp] = i <= TOPN
+        items += [x for x in sub if x['volTop'] or x['valTop']]
+    return items, day, live
+
+
+# ───────────── 두 선 ─────────────
 def line_of(blk):
     """블록의 진한 녹색 점선: (시작 봉, 시작 가격, 봉당 기울기). chart-core.js 696~704 · 839"""
     pj = blk['projection']; ch = blk['chart']; n = len(ch)
@@ -219,63 +265,38 @@ def line_of(blk):
     return mi, float(mp), (float(pj['up_target']) - float(mp)) / max(1, (total - 1) - mi)
 
 
-def past_slope(S, raw, blk, fut, period, mk):
-    """과거 시작점이 처음 메인 시작점으로 잡힌 봉까지만 잘라 같은 계산을 돌렸을 때의 녹색선 봉당 기울기. 구하지 못하면 None"""
-    pj = blk['projection']; ch = blk['chart']; n = len(ch); off = len(raw) - n
-    a, r, k = confirm_bar([b['c'] for b in ch], THR[period])
-    if k is None or a != pj.get('anchor_idx') or r != pj.get('recent_pivot'): return None
-    cut = raw[:off + k + 1]
-    if len(cut) < 15: return None
-    try:
-        b2 = S['build_drawings'](cut, kr=True)
-        if 'draws' not in b2 or not b2.get('chart'): return None
-        b2['projection'] = S['build_projection'](b2['chart'], b2['draws'], None, fut=fut, market=mk, period=period)
-    except Exception:
-        return None
-    p2 = b2['projection']
-    if not p2 or p2.get('up_target') is None or p2.get('recent_pivot') is None: return None
-    off2 = len(cut) - len(b2['chart'])
-    if off2 + p2['recent_pivot'] != off + a: return None        # 그때의 메인 시작점이 지금의 과거 시작점과 같은 봉이어야 한다
-    return line_of(b2)[2]
-
-
-def meet_one(S, raw, blk, fut, period, mk, bpd, c):
-    """한 종목 · 한 봉 종류. 단계마다 c 를 올리고, 끝까지 통과하면 줄(값들)을 돌려준다."""
+def meet_one(raw, blk, bpd):
+    """한 종목 · 한 봉 종류. 돌려주는 값: (지나간 단계들, 끝까지 통과했으면 줄 · 아니면 None)"""
+    done = []
     pj = blk.get('projection') if isinstance(blk, dict) else None
-    if not pj or pj.get('up_target') is None or not blk.get('chart'): return None
-    c['calc'] += 1
+    if not pj or pj.get('up_target') is None or not blk.get('chart'): return done, None
+    done.append('calc')
     ch = blk['chart']; n = len(ch); cur = float(ch[-1]['c'])
     a = pj.get('anchor_idx'); r = pj.get('recent_pivot')
-    if a is None or r is None or r >= n or a == r or cur <= 0: return None        # 과거 시작점(흐린 선) 없음
-    c['past'] += 1
+    if a is None or r is None or r >= n or a == r or cur <= 0: return done, None        # 흐린 선 없음 (chart-core.js 700)
+    done.append('past')
+    up = float(pj['up_target'])
     mi, mp, sc = line_of(blk)
     pp = float(pj['anchor_price']) if pj.get('anchor_price') is not None else float(ch[a]['c'])
-    sp = past_slope(S, raw, blk, fut, period, mk)
-    if sp is None or mp <= 0 or pp <= 0: return None
-    c['slope'] += 1
-    if not (sc > 0 and sp > 0): return None
-    c['up2'] += 1
-    if sc == sp: return None
-    x = (pp - sp * a - mp + sc * mi) / (sc - sp)
-    if not (x > n - 1): return None
-    c['future'] += 1
-    tgt = mp + sc * (x - mi)
-    if not (tgt / cur - 1 >= PCT): return None
-    c['pct30'] += 1
-    if max(float(ch[i]['h']) for i in range(mi, n)) >= tgt: return None
-    c['noTouch'] += 1
-    if judge(pj, blk.get('draws')) != 'up': return None
-    c['final'] += 1
+    if not (up > mp and up > pp): return done, None
+    done.append('above')
+    if not (up / cur - 1 >= PCT): return done, None
+    done.append('pct30')
+    if max(float(ch[i]['h']) for i in range(mi, n)) >= up: return done, None
+    done.append('noTouch')
+    if judge(pj, blk.get('draws')) != 'up': return done, None
+    done.append('final')
     off = len(raw) - n
     def at(i):
         b = raw[off + i]
         return b['d'] + ((" " + b['t'][:2] + ":" + b['t'][2:4]) if 't' in b else '')
-    bars = x - (n - 1); dn = float(pj['dn_target']) if pj.get('dn_target') else None
-    return {'close': cur, 'target': round(tgt, 2), 'remainPct': round((tgt / cur - 1) * 100, 2),
-            'bars': round(bars, 1), 'days': round(bars / bpd, 1),
-            'slopeCur': round(sc / mp * 100 * bpd, 4), 'slopePast': round(sp / pp * 100 * bpd, 4),
-            'risk': None if dn is None else round(dn, 2), 'riskPct': None if not dn else round((cur / dn - 1) * 100, 2),
-            'mainAt': at(mi), 'mainPrice': round(mp, 2), 'pastAt': at(a), 'pastPrice': round(pp, 2)}
+    total = n + (pj.get('fut') or 63)
+    sp = (up - pp) / max(1, (total - 1) - a)                                          # 흐린 선의 봉당 기울기
+    dn = float(pj['dn_target']) if pj.get('dn_target') else None
+    return done, {'close': cur, 'target': round(up, 2), 'remainPct': round((up / cur - 1) * 100, 2),
+                  'slopeCur': round(sc / mp * 100 * bpd, 4) if mp > 0 else None, 'slopePast': round(sp / pp * 100 * bpd, 4) if pp > 0 else None,
+                  'risk': None if dn is None else round(dn, 2), 'riskPct': None if not dn else round((cur / dn - 1) * 100, 2),
+                  'mainAt': at(mi), 'mainPrice': round(mp, 2), 'pastAt': at(a), 'pastPrice': round(pp, 2)}
 
 
 def bars_per_day(h1):
@@ -286,17 +307,27 @@ def bars_per_day(h1):
     return float(statistics.median(v)) if v else 1.0
 
 
+def new_counts(): return {tf: {k: 0 for k in STAGES} for tf, _, _ in TFS}
+
+
 def calc_stock(S, it, bars3, day, week_of, counts):
-    """한 종목의 세 봉. 통과한 줄들을 돌려준다(함께 통과한 봉 포함). bars3 = (주봉, 일봉, 60분봉)"""
+    """한 종목의 세 봉. 통과한 줄들을 돌려준다(함께 통과한 봉 포함). bars3 = (주봉, 일봉, 60분봉). counts = 건수를 올릴 표들"""
     wk, dy, h1 = upto(bars3[0], bars3[1], bars3[2], day, week_of)
     if not dy or dy[-1]['d'] != day: return None                       # 그날 봉이 없음
     blks = site(S, wk, dy, h1, it['market'])
     raws = {'W': wk, 'D': dy, '60': h1}; bpd = {'W': 0.2, 'D': 1.0, '60': bars_per_day(h1) if h1 else 1.0}
     got = []
-    for tf, fut, period in TFS:
-        try: v = meet_one(S, raws[tf], blks[tf], fut, period, it['market'], bpd[tf], counts[tf])
-        except Exception: v = None; counts[tf]['error'] = counts[tf].get('error', 0) + 1
-        if v: v.update({'code': it['code'], 'name': it['name'], 'market': it['market'], 'tf': tf}); got.append(v)
+    for tf, _, _ in TFS:
+        try: done, v = meet_one(raws[tf], blks[tf], bpd[tf])
+        except Exception:
+            done, v = [], None
+            for c in counts: c[tf]['error'] = c[tf].get('error', 0) + 1
+        for c in counts:
+            for k in done: c[tf][k] += 1
+        if v:
+            v.update({'code': it['code'], 'name': it['name'], 'market': it['market'], 'tf': tf,
+                      'volTop': bool(it.get('volTop')), 'valTop': bool(it.get('valTop')), 'volRank': it.get('volRank'), 'valRank': it.get('valRank')})
+            got.append(v)
     for v in got: v['with'] = [o['tf'] for o in got if o is not v]
     return got
 
@@ -308,7 +339,7 @@ def main():
     day = day if re.fullmatch(r"\d{8}", day or '') else None
     redo = "--redo" in a
 
-    items, day, live = M.targets(day)
+    items, day, live = targets(day)
     nowk = _dt.datetime.now(_KST)
     if live and day == nowk.strftime("%Y%m%d") and nowk.strftime("%H%M") < "2000":
         print(f"저녁 8시 전이라 {day} 봉이 아직 끝나지 않음 — 저장하지 않고 끝냄"); return
@@ -326,12 +357,12 @@ def main():
     with ThreadPoolExecutor(max_workers=4) as ex:
         nav = list(ex.map(lambda it: M.naver_day(it['code'], day), items))
 
-    counts = {tf: {k: 0 for k in STAGES} for tf, _, _ in TFS}
+    call = new_counts(); cvol = new_counts(); cval = new_counts()      # 단계 건수: 합친 대상 / 거래량 상위 / 거래대금 상위
     rows = []; nofetch = 0; nobar = 0; t0 = time.time()
     for it, d1 in zip(items, nav):                        # LS 호출 한도 때문에 하나씩 차례로
         b3 = fetch(it['code'])
         if b3 is None: nofetch += 1; continue
-        got = calc_stock(S, it, b3, day, week_of, counts)
+        got = calc_stock(S, it, b3, day, week_of, [call] + ([cvol] if it['volTop'] else []) + ([cval] if it['valTop'] else []))
         if got is None: nobar += 1; continue
         if got:
             sg = M.signal_days(d1, day) if d1 else None
@@ -343,22 +374,29 @@ def main():
     if nofetch + nobar > len(items) * 0.1:
         raise SystemExit(f"봉을 받지 못한 종목 {nofetch}개, 그날 봉이 없는 종목 {nobar}개 / 대상 {len(items)}개 — 저장하지 않고 끝냄")
 
-    rows.sort(key=lambda r: -r['slopeCur'])              # 현재 선 기울기가 큰 순
+    rows.sort(key=lambda r: -(r['slopeCur'] or 0))       # 현재 선 기울기가 큰 순
     now = _dt.datetime.now(_KST).strftime("%Y-%m-%d %H:%M")
+    nvol = sum(1 for x in items if x['volTop']); nval = sum(1 for x in items if x['valTop']); nboth = sum(1 for x in items if x['volTop'] and x['valTop'])
+    final = {'all': len(rows), 'vol': sum(1 for r in rows if r['volTop']), 'val': sum(1 for r in rows if r['valTop']),
+             'volOnly': sum(1 for r in rows if r['volTop'] and not r['valTop']), 'valOnly': sum(1 for r in rows if r['valTop'] and not r['volTop']),
+             'both': sum(1 for r in rows if r['volTop'] and r['valTop'])}
     doc = {'date': day, 'updatedAt': now, 'rows': rows,
-           'counts': {'target': len(items), 'noFetch': nofetch, 'noBar': nobar, 'tf': counts, 'rows': len(rows),
+           'counts': {'target': len(items), 'targetVol': nvol, 'targetVal': nval, 'targetBoth': nboth, 'noFetch': nofetch, 'noBar': nobar,
+                      'tf': call, 'tfVol': cvol, 'tfVal': cval, 'final': final, 'rows': len(rows),
                       'stocks': len({r['code'] for r in rows}), 'secs': secs, 'volSrc': '네이버' if live else '야후'}}
     st.put('meet_days', day, doc)
     dates = sorted(set(dates + [day]))
     st.put('meet_meta', 'dates', {'list': dates})
     st.put('meet_meta', 'state', {'updatedAt': now, 'lastDate': dates[-1]})
     st.close()
-    print(f"{day} 저장: 대상 {len(items)} / 봉 못 받음 {nofetch} / 그날 봉 없음 {nobar} / 통과 줄 {len(rows)} (종목 {doc['counts']['stocks']}) / 거래량 {doc['counts']['volSrc']}", flush=True)
+    print(f"{day} 저장: 대상 {len(items)} (거래량 상위 {nvol} · 거래대금 상위 {nval} · 겹침 {nboth}) / 봉 못 받음 {nofetch} / 그날 봉 없음 {nobar} / 통과 줄 {len(rows)} (종목 {doc['counts']['stocks']}) / 순위 출처 {doc['counts']['volSrc']}", flush=True)
+    print(f"  최종 줄: 전체 {final['all']} / 거래량 상위 {final['vol']} / 거래대금 상위 {final['val']} / 거래량 상위만 {final['volOnly']} / 거래대금 상위만 {final['valOnly']} / 겹침 {final['both']}", flush=True)
     name = {'60': '60분봉', 'D': '일봉', 'W': '주봉'}
-    for tf, _, _ in TFS:
-        c = counts[tf]
-        print(f"  {name[tf]}: 계산 {c['calc']} → 과거 시작점 있음 {c['past']} → 과거 기울기 구함 {c['slope']} → 두 선 모두 상승 {c['up2']} → 미래에서 만남 {c['future']}"
-              f" → 30% 이상 남음 {c['pct30']} → 찍고 내려온 것 제외 {c['noTouch']} → 판정 상방 {c['final']}" + (f" / 계산 오류 {c['error']}" if c.get('error') else ''), flush=True)
+    for label, cs in (("합친 대상", call), ("거래량 상위", cvol), ("거래대금 상위", cval)):
+        for tf, _, _ in TFS:
+            c = cs[tf]
+            print(f"  [{label}] {name[tf]}: 계산 {c['calc']} → 흐린 선 있음 {c['past']} → 목표가가 두 시작가보다 높음 {c['above']} → 30% 이상 남음 {c['pct30']}"
+                  f" → 닿은 적 없음 {c['noTouch']} → 판정 상방 {c['final']}" + (f" / 계산 오류 {c['error']}" if c.get('error') else ''), flush=True)
 
 
 if __name__ == "__main__":

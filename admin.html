@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1797790000 -->
+<!-- BUILD:1797800000 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -973,8 +973,8 @@ document.addEventListener('change',function(e){
 });
 
 // ===== 녹색선 만남 (서버 /api/admin?view=meet — 관리자 토큰 검증. meet.py 가 쌓은 자료를 보여 주기만 한다) =====
-// 한 줄 = 종목 + 봉 종류. 과거 녹색선과 현재 녹색선이 미래에서 만나는 자리(교차 목표가)까지 30% 이상 남고, 닿은 적 없고, 그 봉의 판정이 상방인 것.
-var MT=null, MT_TF={'60':'60분','D':'일','W':'주'}, MT_TRK={'60':'10','D':'60','W':''}, MT_T=null;
+// 한 줄 = 종목 + 봉 종류. 화면의 두 녹색선(진한 선 · 흐린 선)이 모두 위로 향하고, 상승 목표가까지 30% 이상 남고, 닿은 적 없고, 그 봉의 판정이 상방인 것.
+var MT=null, MT_TF={'60':'60분','D':'일','W':'주'}, MT_TRK={'60':'10','D':'60','W':''}, MT_T=null, MT_VOL=false, MT_VAL=false;
 async function loadMeet(date){
   var r; try{ r=await jcApi('/api/admin?view=meet'+(date?'&date='+encodeURIComponent(date):'')); }catch(e){ r=null; }
   MT=(r&&r.dates)?r:null; paintMeet();
@@ -982,21 +982,32 @@ async function loadMeet(date){
 function paintMeet(){
   var box=document.getElementById('mtBody');
   if(!MT||!MT.dates.length){ box.innerHTML='<div class="card"><div class="mempty">'+TR_NONE+'</div></div>'; return; }
-  var rows=(MT.rows||[]).slice();
-  rows.sort(function(a,b){ return (b.slopeCur||0)-(a.slopeCur||0); });   // 현재 선 기울기가 큰 순
+  var all=(MT.rows||[]).slice();
+  all.sort(function(a,b){ return (b.slopeCur||0)-(a.slopeCur||0); });   // 현재 선 기울기가 큰 순
+  var nVol=all.filter(function(r){ return r.volTop===true; }).length, nVal=all.filter(function(r){ return r.valTop===true; }).length;
+  var rows=all;
+  if(MT_VOL) rows=rows.filter(function(r){ return r.volTop===true; });
+  if(MT_VAL) rows=rows.filter(function(r){ return r.valTop===true; });
+  var lab='display:inline-flex;align-items:center;gap:8px;font-size:15px;font-weight:600;color:#2f4257;cursor:pointer;';
   var n0=function(v){ return v==null?'—':Number(v).toLocaleString('ko-KR',{maximumFractionDigits:0}); };
   var f=function(v,d){ return v==null?'—':Number(v).toLocaleString('ko-KR',{minimumFractionDigits:d,maximumFractionDigits:d}); };
   var h='<div class="card"><div class="card-title">마지막 갱신 '+esc(MT.updatedAt||'—')+'</div>'
     +'<div class="sbar"><select id="mtDate">'+MT.dates.map(function(d){return '<option value="'+esc(d)+'"'+(d===MT.date?' selected':'')+'>'+esc(trDay(d))+'</option>';}).join('')+'</select></div></div>';
-  h+='<div class="card"><div class="card-title"><span>'+esc(trDay(MT.date))+'</span></div>';
+  h+='<div class="card"><div class="mfilter" style="align-items:center">'
+    +'<label style="'+lab+'"><input type="checkbox" id="mtVol"'+(MT_VOL?' checked':'')+' style="width:18px;height:18px"> 거래량 상위</label>'
+    +'<span class="tr-note" style="margin-top:0">전체 '+all.length+'개 중 '+nVol+'개</span>'
+    +'<label style="'+lab+'margin-left:16px"><input type="checkbox" id="mtVal"'+(MT_VAL?' checked':'')+' style="width:18px;height:18px"> 거래대금 상위</label>'
+    +'<span class="tr-note" style="margin-top:0">전체 '+all.length+'개 중 '+nVal+'개</span></div>'
+    +'<div class="card-title"><span>'+esc(trDay(MT.date))+'</span></div>';
   if(!rows.length) h+='<div class="mempty">'+TR_NONE+'</div>';
-  else h+='<div class="tr-wrap"><table><thead><tr><th>종목</th><th>시장</th><th>봉</th><th>함께 통과한 봉</th><th>현재가</th><th>교차 목표가</th><th>남은 %</th><th>만나는 때까지(거래일)</th><th>현재 선 기울기(하루 %)</th><th>과거 선 기울기(하루 %)</th><th>위험선</th><th>위험선까지 %</th><th>하향 횟수</th><th>상방 횟수</th></tr></thead><tbody>'
+  else h+='<div class="tr-wrap"><table><thead><tr><th>종목</th><th>시장</th><th>봉</th><th>함께 통과한 봉</th><th>현재가</th><th>목표가</th><th>남은 %</th><th>현재 선 기울기(하루 %)</th><th>과거 선 기울기(하루 %)</th><th>위험선</th><th>위험선까지 %</th><th>하향 횟수</th><th>상방 횟수</th><th>거래량 순위</th><th>거래대금 순위</th></tr></thead><tbody>'
     +rows.map(function(r){
       return '<tr><td><span class="mt-name" data-code="'+esc(r.code)+'" data-tf="'+esc(r.tf)+'" style="color:#185fa5;text-decoration:underline;cursor:pointer">'+esc(r.name)+'</span></td><td>'+esc(r.market)+'</td>'
         +'<td>'+esc(MT_TF[r.tf]||r.tf)+'</td><td>'+esc((r['with']||[]).map(function(t){return MT_TF[t]||t;}).join(', '))+'</td>'
-        +'<td>'+n0(r.close)+'</td><td>'+n0(r.target)+'</td><td>'+f(r.remainPct,2)+'</td><td>'+f(r.days,1)+'</td>'
+        +'<td>'+n0(r.close)+'</td><td>'+n0(r.target)+'</td><td>'+f(r.remainPct,2)+'</td>'
         +'<td>'+f(r.slopeCur,2)+'</td><td>'+f(r.slopePast,2)+'</td><td>'+n0(r.risk)+'</td><td>'+f(r.riskPct,2)+'</td>'
-        +'<td>'+(r.down==null?'—':esc(r.down))+'</td><td>'+(r.up==null?'—':esc(r.up))+'</td></tr>';
+        +'<td>'+(r.down==null?'—':esc(r.down))+'</td><td>'+(r.up==null?'—':esc(r.up))+'</td>'
+        +'<td>'+(r.volRank==null?'—':esc(r.volRank))+'</td><td>'+(r.valRank==null?'—':esc(r.valRank))+'</td></tr>';
     }).join('')+'</tbody></table></div>';
   h+='</div>';
   box.innerHTML=h;
@@ -1023,7 +1034,11 @@ document.addEventListener('click',function(e){
   if(!e.target.closest) return;
   var m=e.target.closest('.mt-name'); if(m) mtOpen(m.getAttribute('data-code'),m.getAttribute('data-tf'));
 });
-document.addEventListener('change',function(e){ if(e.target&&e.target.id==='mtDate') loadMeet(e.target.value); });
+document.addEventListener('change',function(e){
+  if(e.target&&e.target.id==='mtDate') loadMeet(e.target.value);
+  if(e.target&&e.target.id==='mtVol'){ MT_VOL=e.target.checked; paintMeet(); }
+  if(e.target&&e.target.id==='mtVal'){ MT_VAL=e.target.checked; paintMeet(); }
+});
 
 // ===== 작도 도구 =====
 var currentCode='005930';
