@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1797766581 -->
+<!-- BUILD:1797790000 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -172,6 +172,7 @@ tr[data-wk]:hover td{background:#f7f9fc}
       <div class="sb-item" onclick="showPage('morning',this)">🌅 아침 거래량 겹침</div>
       <div class="sb-item" onclick="showPage('m2down',this)">2일선 하향 조건 (일봉)</div>
       <div class="sb-item" onclick="showPage('m2up',this)">상향 모양 (일봉)</div>
+      <div class="sb-item" onclick="showPage('meet',this)">녹색선 만남</div>
     </div>
   </div>
 
@@ -226,6 +227,7 @@ tr[data-wk]:hover td{background:#f7f9fc}
     <div class="page" id="page-morning"><div id="mnBody"></div></div>
     <div class="page" id="page-m2down"><div id="mdBody"></div></div>
     <div class="page" id="page-m2up"><div id="muBody"></div></div>
+    <div class="page" id="page-meet"><div id="mtBody"></div></div>
 
     <!-- 작도 도구 (방송용) -->
     <div class="page drawing-page" id="page-drawing">
@@ -279,7 +281,7 @@ function showPage(id, el) {
   document.getElementById('page-'+id).classList.add('on');
   el.classList.add('on');
   if(window.fitTables) fitTables();   // 방금 보이게 된 표를 화면 너비에 맞춤
-  var titles={dashboard:'대시보드',members:'회원 관리',drawing:'작도 도구',track:'추적 리포트',green:'녹색선 아래 종목',morning:'아침 거래량 겹침',m2down:'2일선 하향 조건 (일봉)',m2up:'상향 모양 (일봉)'};
+  var titles={dashboard:'대시보드',members:'회원 관리',drawing:'작도 도구',track:'추적 리포트',green:'녹색선 아래 종목',morning:'아침 거래량 겹침',m2down:'2일선 하향 조건 (일봉)',m2up:'상향 모양 (일봉)',meet:'녹색선 만남'};
   document.getElementById('page-title').textContent=titles[id]||id;
   if(id==='drawing') setTimeout(initCanvas,100);
   if(id==='track') loadTrack();
@@ -287,6 +289,7 @@ function showPage(id, el) {
   if(id==='morning') loadMorning();
   if(id==='m2down') loadM2down();
   if(id==='m2up') loadM2up();
+  if(id==='meet') loadMeet();
 }
 
 // ===== 회원 관리 (서버 /api/admin — 관리자 토큰 검증, 프론트에서 Firestore 직접 쓰지 않음) =====
@@ -968,6 +971,59 @@ document.addEventListener('change',function(e){
   if(e.target&&e.target.id==='muOv'){ MU_OV=e.target.checked; paintM2up(); }
   if(e.target&&e.target.id==='muRk'){ MU_RK=e.target.checked; paintM2up(); }
 });
+
+// ===== 녹색선 만남 (서버 /api/admin?view=meet — 관리자 토큰 검증. meet.py 가 쌓은 자료를 보여 주기만 한다) =====
+// 한 줄 = 종목 + 봉 종류. 과거 녹색선과 현재 녹색선이 미래에서 만나는 자리(교차 목표가)까지 30% 이상 남고, 닿은 적 없고, 그 봉의 판정이 상방인 것.
+var MT=null, MT_TF={'60':'60분','D':'일','W':'주'}, MT_TRK={'60':'10','D':'60','W':''}, MT_T=null;
+async function loadMeet(date){
+  var r; try{ r=await jcApi('/api/admin?view=meet'+(date?'&date='+encodeURIComponent(date):'')); }catch(e){ r=null; }
+  MT=(r&&r.dates)?r:null; paintMeet();
+}
+function paintMeet(){
+  var box=document.getElementById('mtBody');
+  if(!MT||!MT.dates.length){ box.innerHTML='<div class="card"><div class="mempty">'+TR_NONE+'</div></div>'; return; }
+  var rows=(MT.rows||[]).slice();
+  rows.sort(function(a,b){ return (b.slopeCur||0)-(a.slopeCur||0); });   // 현재 선 기울기가 큰 순
+  var n0=function(v){ return v==null?'—':Number(v).toLocaleString('ko-KR',{maximumFractionDigits:0}); };
+  var f=function(v,d){ return v==null?'—':Number(v).toLocaleString('ko-KR',{minimumFractionDigits:d,maximumFractionDigits:d}); };
+  var h='<div class="card"><div class="card-title">마지막 갱신 '+esc(MT.updatedAt||'—')+'</div>'
+    +'<div class="sbar"><select id="mtDate">'+MT.dates.map(function(d){return '<option value="'+esc(d)+'"'+(d===MT.date?' selected':'')+'>'+esc(trDay(d))+'</option>';}).join('')+'</select></div></div>';
+  h+='<div class="card"><div class="card-title"><span>'+esc(trDay(MT.date))+'</span></div>';
+  if(!rows.length) h+='<div class="mempty">'+TR_NONE+'</div>';
+  else h+='<div class="tr-wrap"><table><thead><tr><th>종목</th><th>시장</th><th>봉</th><th>함께 통과한 봉</th><th>현재가</th><th>교차 목표가</th><th>남은 %</th><th>만나는 때까지(거래일)</th><th>현재 선 기울기(하루 %)</th><th>과거 선 기울기(하루 %)</th><th>위험선</th><th>위험선까지 %</th><th>하향 횟수</th><th>상방 횟수</th></tr></thead><tbody>'
+    +rows.map(function(r){
+      return '<tr><td><span class="mt-name" data-code="'+esc(r.code)+'" data-tf="'+esc(r.tf)+'" style="color:#185fa5;text-decoration:underline;cursor:pointer">'+esc(r.name)+'</span></td><td>'+esc(r.market)+'</td>'
+        +'<td>'+esc(MT_TF[r.tf]||r.tf)+'</td><td>'+esc((r['with']||[]).map(function(t){return MT_TF[t]||t;}).join(', '))+'</td>'
+        +'<td>'+n0(r.close)+'</td><td>'+n0(r.target)+'</td><td>'+f(r.remainPct,2)+'</td><td>'+f(r.days,1)+'</td>'
+        +'<td>'+f(r.slopeCur,2)+'</td><td>'+f(r.slopePast,2)+'</td><td>'+n0(r.risk)+'</td><td>'+f(r.riskPct,2)+'</td>'
+        +'<td>'+(r.down==null?'—':esc(r.down))+'</td><td>'+(r.up==null?'—':esc(r.up))+'</td></tr>';
+    }).join('')+'</tbody></table></div>';
+  h+='</div>';
+  box.innerHTML=h;
+  if(window.fitTables) fitTables();
+}
+// 종목을 누르면 그 종목 차트를 새 창으로 열고, 그 줄의 봉에 해당하는 탭(60분봉 = 단기, 일봉 = 중기, 주봉 = 장기)으로 바꾼다.
+// 탭 바꾸기는 녹색선 아래 종목(grOpen)과 같은 방식: 차트가 뜰 때까지 switchTab 을 보내고, 그 탭이 켜졌다는 답(activeSfx)이 오면 멈춘다.
+function mtOpen(code,tf){
+  var trk=MT_TRK[tf]; if(trk==null) trk='';
+  var w=window.open('/chart.html?code='+encodeURIComponent(code),'_blank'); if(!w) return;
+  clearInterval(MT_T);
+  var n=0, got=false;
+  var onMsg=function(e){ if(e.source===w&&e.data&&e.data.type==='activeSfx'&&e.data.sfx===trk) got=true; };
+  window.addEventListener('message',onMsg);
+  MT_T=setInterval(function(){
+    if(got||w.closed||++n>60){ clearInterval(MT_T); window.removeEventListener('message',onMsg); return; }   // 30초까지 기다림
+    try{
+      if(!w.document.querySelector('.trk-tab')) return;   // 차트 탭이 아직 안 그려짐
+      w.postMessage({type:'switchTab',trk:trk},'*'); w.postMessage({type:'getActiveSfx'},'*');
+    }catch(e){}
+  },500);
+}
+document.addEventListener('click',function(e){
+  if(!e.target.closest) return;
+  var m=e.target.closest('.mt-name'); if(m) mtOpen(m.getAttribute('data-code'),m.getAttribute('data-tf'));
+});
+document.addEventListener('change',function(e){ if(e.target&&e.target.id==='mtDate') loadMeet(e.target.value); });
 
 // ===== 작도 도구 =====
 var currentCode='005930';

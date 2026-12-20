@@ -5,7 +5,7 @@
   python fetch_export.py                       쌓인 자료 전부 (track · green · morning · m2down · m2up)
   python fetch_export.py --from 2026-11-27     그 날짜부터
   python fetch_export.py --to 2026-12-11       그 날짜까지
-  python fetch_export.py --kind green          한 종류만 (track | green | morning | m2down | m2up)
+  python fetch_export.py --kind green          한 종류만 (track | green | morning | m2down | m2up | meet)
   python fetch_export.py --check               열쇠 없이 부르면 403 인지, 열쇠를 넣으면 받아지는지만 확인 (저장하지 않음)
 
 열쇠: 사용자 홈 폴더의 .joinchart_export_token (저장소 밖). 값은 어디에도 찍지 않는다.
@@ -22,7 +22,7 @@ BASE = "https://join-chart.vercel.app/api/export"
 TOKEN_FILE = os.path.join(os.path.expanduser("~"), ".joinchart_export_token")
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
-KINDS = ("track", "green", "morning", "m2down", "m2up")
+KINDS = ("track", "green", "morning", "m2down", "m2up", "meet")
 
 
 def token():
@@ -116,7 +116,7 @@ def main():
     if "--check" in a:
         sys.exit(0 if check(tok) else 1)
     kinds = [arg("--kind")] if arg("--kind") else list(KINDS)
-    if any(k not in KINDS for k in kinds): raise SystemExit("--kind 는 track | green | morning | m2down | m2up")
+    if any(k not in KINDS for k in kinds): raise SystemExit("--kind 는 track | green | morning | m2down | m2up | meet")
     os.makedirs(DATA, exist_ok=True)
     meta_path = os.path.join(DATA, "_fetched.json")
     meta = json.load(open(meta_path, encoding="utf-8")) if os.path.exists(meta_path) else {}

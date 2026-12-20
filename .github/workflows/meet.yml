@@ -1,0 +1,45 @@
+name: 녹색선 만남 쌓기
+
+# 관리자 화면 "녹색선 만남"용. 결과는 Firestore 에만 쌓고 저장소에는 아무것도 남기지 않는다.
+on:
+  schedule:
+    # 한국시간 평일 오후 9시 20분 (UTC 12:20) — 녹색선(오후 8시 10분 시작, 15분쯤)과 2일선 하향 조건(오후 9시 시작, 6분쯤)이 끝난 뒤.
+    # LS 호출 한도(초당 1건)를 나눠 쓰는 매일 스캔(daily.yml)과 녹색선이 모두 끝난 시각이다. 200종목에 20분쯤 걸린다.
+    - cron: '20 12 * * 1-5'
+  workflow_dispatch:   # 수동 실행 버튼
+    inputs:
+      date:
+        description: '지난 날짜를 쌓을 때만: YYYYMMDD (비우면 가장 최근에 끝난 거래일)'
+        type: string
+        default: ''
+      redo:
+        description: '그 날짜 것이 이미 있어도 다시 계산해 바꿈'
+        type: boolean
+        default: false
+
+concurrency:
+  group: meet
+  cancel-in-progress: false
+
+jobs:
+  meet:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 코드 가져오기
+        uses: actions/checkout@v4
+
+      - name: 파이썬 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 라이브러리 설치
+        run: pip install -q firebase-admin requests
+
+      - name: 녹색선 만남 쌓기
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          LS_APP_KEY: ${{ secrets.LS_APP_KEY }}
+          LS_APP_SECRET: ${{ secrets.LS_APP_SECRET }}
+          MEET_DATE: ${{ inputs.date }}
+        run: python meet.py --date "$MEET_DATE" ${{ inputs.redo && '--redo' || '' }}

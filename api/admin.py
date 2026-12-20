@@ -5,6 +5,7 @@
 #  GET  /api/admin?view=green&date=YYYYMMDD → 녹색선 아래 종목 (green.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
 #  GET  /api/admin?view=m2down&date=YYYYMMDD → 2일선 하향 조건 (일봉) (m2down.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
 #  GET  /api/admin?view=m2up&date=YYYYMMDD → 상향 모양 (일봉) (m2down.py 가 같은 실행에서 Firestore 에 쌓은 것. date 없으면 가장 최근)
+#  GET  /api/admin?view=meet&date=YYYYMMDD → 녹색선 만남 (meet.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
 #  POST /api/admin {uid, action}          action: approve(승인 30일) / extend(연장 +30일) / suspend(정지) / unsuspend(해제)
 #  POST /api/admin {uid, action:'memo', memo}        회원 메모 저장 (입금자명 등)
 #  POST /api/admin {uid, action:'setexp', date}      만료일 직접 지정 (YYYY-MM-DD, 한국 날짜의 그날 끝까지)
@@ -102,6 +103,7 @@ class handler(BaseHTTPRequestHandler):
             if view=='green': return _auth.send_json(self,200,_green((q.get('date') or [''])[0]))
             if view=='m2down': return _auth.send_json(self,200,_m2down((q.get('date') or [''])[0]))
             if view=='m2up': return _auth.send_json(self,200,_m2down((q.get('date') or [''])[0],'m2up'))
+            if view=='meet': return _auth.send_json(self,200,_m2down((q.get('date') or [''])[0],'meet'))
             rows=[]; n=_auth.now(); today=n.astimezone(_auth._KST).date()
             for s in _auth.db().collection('users').stream():
                 u=s.to_dict(); exp=u.get('expiresAt')
