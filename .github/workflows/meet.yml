@@ -20,6 +20,10 @@ on:
         description: '이미 쌓인 날짜 것에 테마 · 업종만 다시 붙임 (봉을 받지 않음. 날짜를 비우면 가장 최근)'
         type: boolean
         default: false
+      streak:
+        description: '이미 쌓인 모든 날짜에 신규 · 중복(며칠째)만 다시 채움 (봉을 받지 않음)'
+        type: boolean
+        default: false
 
 concurrency:
   group: meet
@@ -46,4 +50,4 @@ jobs:
           LS_APP_KEY: ${{ secrets.LS_APP_KEY }}
           LS_APP_SECRET: ${{ secrets.LS_APP_SECRET }}
           MEET_DATE: ${{ inputs.date }}
-        run: python meet.py --date "$MEET_DATE" ${{ inputs.redo && '--redo' || '' }} ${{ inputs.tag && '--tag' || '' }}
+        run: python meet.py --date "$MEET_DATE" ${{ inputs.redo && '--redo' || '' }} ${{ inputs.tag && '--tag' || '' }} ${{ inputs.streak && '--streak' || '' }}

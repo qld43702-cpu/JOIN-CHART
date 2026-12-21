@@ -8,6 +8,7 @@ JOIN-CHART 녹색선 만남 — 평일 저녁 9시 20분, GitHub Actions(meet.ym
   python meet.py --redo             그 날짜 것이 이미 있어도 다시 계산해 바꾼다 (손으로 돌릴 때만)
   python meet.py --dry 파일.json     Firestore 대신 파일에 쌓는다 (시험용)
   python meet.py --tag              이미 쌓인 날짜 것(--date 가 없으면 가장 최근)에 테마 · 업종만 다시 붙인다 (봉을 받지 않고 다른 값은 그대로)
+  python meet.py --streak           이미 쌓인 모든 날짜에 신규 · 중복(streak)만 다시 채운다 (봉을 받지 않고 다른 값은 그대로. 지난 날짜를 다시 쌓은 뒤에도 돌린다)
 
 무엇을 찾는가
   화면의 두 녹색선(진한 선 · 흐린 선)이 모두 위로 향하고, 그 끝인 상승 목표가까지 아직 많이 남은 종목.
@@ -36,6 +37,8 @@ JOIN-CHART 녹색선 만남 — 평일 저녁 9시 20분, GitHub Actions(meet.ym
 테마 · 업종 (이 메뉴만): 통과한 줄마다 가장 최근 주간 테마(theme.py 가 쌓은 theme_weeks)에서 그 종목이 든 테마를 순위 순으로 붙이고(themes — 테마의 종목은 네이버 테마 구성, a = 블로그 글에 나온 횟수),
     네이버 업종 이름(sector)도 같이 붙인다. 화면이 "테마 상위 N개" 숫자에 따라 테마를 보이고, 그 안에 든 테마가 없으면 업종을 보인다.
     그날 쓴 테마 순위표는 문서의 theme 에 같이 쌓는다. 테마 · 업종을 못 받아도 나머지는 그대로 쌓는다.
+신규 · 중복 (이 메뉴만): 그날 목록을 바로 앞에 쌓인 날짜의 목록과 비교해 줄마다 streak 를 넣는다(비교 단위 = 종목 + 봉).
+    앞 날짜에 없던 줄 = 1(신규), 있던 줄 = 앞 날짜 값 + 1(오늘을 포함해 연속으로 목록에 든 거래일 수). 통과 조건과 다른 값은 그대로다.
 저장(Firestore): meet_days/{YYYYMMDD} / meet_meta/dates · state.  통과한 줄만 쌓는다(한 줄 = 종목 + 봉 종류). 단계별 건수는 counts 에.
 기록(log)에는 건수만 찍는다 — 종목명·종목코드는 찍지 않는다.
 """
@@ -378,6 +381,34 @@ def tag_line(c):
             f"줄 {c['rows']} 가운데 테마 상위 {THEME_TOP}개에 든 줄 {c['themeTop']} (순위와 상관없이 테마가 있는 줄 {c['themeAny']}) · 업종으로 붙은 줄 {c['sector']} · 둘 다 없는 줄 {c['none']}")
 
 
+# ───────────── 신규 · 중복 ─────────────
+def get_day(st, d):
+    """쌓인 그 날짜 문서. 없으면 None"""
+    if hasattr(st, 'db'):
+        s = st.db.collection('meet_days').document(d).get()
+        return s.to_dict() if s.exists else None
+    return st.all('meet_days').get(d)
+
+
+def streak(doc, prev, pdate):
+    """줄마다 streak 를 넣는다: 오늘을 포함해 연속으로 목록에 든 거래일 수 (1 = 신규, 2 이상 = 중복). 비교 단위는 한 줄(종목 + 봉).
+    prev = 바로 앞에 쌓인 날짜의 문서(없으면 모두 신규), pdate = 그 날짜. 돌려주는 값: 건수 {new, dup, dist: {'2': 줄 수, …}}"""
+    p = {(r.get('code'), r.get('tf')): (r.get('streak') or 1) for r in ((prev or {}).get('rows') or [])}
+    rows = doc.get('rows') or []
+    for r in rows:
+        k = (r.get('code'), r.get('tf'))
+        r['streak'] = p[k] + 1 if k in p else 1
+    dist = collections.Counter(r['streak'] for r in rows if r['streak'] >= 2)
+    c = {'new': sum(1 for r in rows if r['streak'] == 1), 'dup': sum(dist.values()), 'dist': {str(k): dist[k] for k in sorted(dist)}}
+    doc['prevDate'] = pdate if prev else None
+    doc.setdefault('counts', {})['streak'] = c
+    return c
+
+
+def streak_line(c):
+    return f"신규 {c['new']}줄 · 중복 {c['dup']}줄" + ''.join(f" · {k}일째 {v}줄" for k, v in c['dist'].items())
+
+
 def new_counts(): return {tf: {k: 0 for k in STAGES} for tf, _, _ in TFS}
 
 
@@ -409,6 +440,20 @@ def main():
     day = a[a.index("--date") + 1] if "--date" in a and a.index("--date") + 1 < len(a) else ''
     day = day if re.fullmatch(r"\d{8}", day or '') else None
     redo = "--redo" in a
+
+    if "--streak" in a:                                   # 이미 쌓인 모든 날짜에 신규 · 중복(streak)만 다시 채운다 (가장 앞 날짜부터 차례로)
+        st = T.FileStore(dry) if dry else T.FireStore()
+        dates = sorted(st.all('meet_meta').get('dates', {}).get('list', []))
+        prev = None; pd = None
+        for d in dates:
+            doc = get_day(st, d)
+            if not doc: prev = None; pd = None; continue
+            c = streak(doc, prev, pd)
+            st.put('meet_days', d, doc)
+            print(f"{d} " + streak_line(c), flush=True)
+            prev = doc; pd = d
+        st.close()
+        return
 
     if "--tag" in a:                                      # 이미 쌓인 날짜 것에 테마 · 업종만 붙인다
         st = T.FileStore(dry) if dry else T.FireStore()
@@ -474,6 +519,8 @@ def main():
                       'stocks': len({r['code'] for r in rows}), 'secs': secs, 'volSrc': '네이버' if live else '야후'}}
     try: tagc = attach(doc, st)
     except Exception: tagc = None
+    pd = max([d for d in dates if d < day], default=None)  # 바로 앞에 쌓인 날짜와 비교해 신규 · 중복(streak)을 줄마다 넣는다
+    sc = streak(doc, get_day(st, pd) if pd else None, pd)
     st.put('meet_days', day, doc)
     dates = sorted(set(dates + [day]))
     st.put('meet_meta', 'dates', {'list': dates})
@@ -482,6 +529,7 @@ def main():
     print(f"{day} 저장: 대상 {len(items)} (거래량 상위 {nvol} · 거래대금 상위 {nval} · 겹침 {nboth}) / 봉 못 받음 {nofetch} / 그날 봉 없음 {nobar} / 통과 줄 {len(rows)} (종목 {doc['counts']['stocks']}) / 순위 출처 {doc['counts']['volSrc']}", flush=True)
     print(f"  최종 줄: 전체 {final['all']} / 거래량 상위 {final['vol']} / 거래대금 상위 {final['val']} / 거래량 상위만 {final['volOnly']} / 거래대금 상위만 {final['valOnly']} / 겹침 {final['both']}", flush=True)
     print("  " + (tag_line(tagc) if tagc else "테마 · 업종 붙이기: 실패(나머지는 그대로 쌓음)"), flush=True)
+    print(f"  앞 날짜 {pd or '없음'} 와 비교: " + streak_line(sc), flush=True)
     name = {'60': '60분봉', 'D': '일봉', 'W': '주봉'}
     for label, cs in (("합친 대상", call), ("거래량 상위", cvol), ("거래대금 상위", cval)):
         for tf, _, _ in TFS:

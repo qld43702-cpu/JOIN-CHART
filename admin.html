@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1797861700 -->
+<!-- BUILD:1797928834 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -147,6 +147,8 @@ th.c-memo,td.c-memo{width:100%}
 .tr-sub{font-size:16px;font-weight:700;color:#1b3a5c;margin:18px 0 10px;display:flex;align-items:center;justify-content:space-between}
 .tr-note{color:#56687c;font-size:14px;margin-top:12px}
 /* 녹색선 아래 종목 (표·버튼은 추적 리포트 것을 그대로 쓴다) */
+#page-meet table{font-size:20px}
+#page-meet th{font-size:17.5px}
 .gr-th{cursor:pointer;white-space:nowrap}
 .gr-name{color:#185fa5;text-decoration:underline;cursor:pointer}
 .gr-tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:10px;border:1px solid #d5dce4;color:#56687c;font-size:12px;font-weight:600;white-space:nowrap}
@@ -977,6 +979,10 @@ document.addEventListener('change',function(e){
 var MT=null, MT_TF={'60':'60분','D':'일','W':'주'}, MT_TRK={'60':'10','D':'60','W':''}, MT_T=null, MT_VOL=false, MT_VAL=false;
 // 테마: MT_N = "테마 상위 N개"(단추 줄과 종목의 테마 표시가 이 숫자를 따른다), MT_SEL = 누른 테마 단추들, MT_THONLY = 테마에 든 종목만, MT_TOP = 지금 단추 줄에 있는 테마들
 var MT_N=15, MT_SEL={}, MT_THONLY=false, MT_TOP=[];
+// 업종 묶기(표시만): 네이버 업종 가운데 아래 이름은 "바이오" 하나로 보인다. 저장된 sector 값은 그대로다.
+var MT_BIO={'제약':1,'생물공학':1,'생명과학도구및서비스':1,'건강관리장비와용품':1,'건강관리기술':1,'건강관리업체및서비스':1};
+// 신규 · 중복: meet.py 가 줄마다 쌓은 streak(오늘을 포함해 연속으로 목록에 든 거래일 수. 1 = 신규, 2 이상 = 중복). MT_NEW = 신규만
+var MT_NEW=false;
 async function loadMeet(date){
   var r; try{ r=await jcApi('/api/admin?view=meet'+(date?'&date='+encodeURIComponent(date):'')); }catch(e){ r=null; }
   MT=(r&&r.dates)?r:null; paintMeet();
@@ -996,7 +1002,10 @@ function paintMeet(){
   var thCnt={};                                            // 테마마다 이 목록에서 통과한 종목 수 (같은 종목의 여러 봉은 한 번)
   all.forEach(function(r){ rowTh(r).forEach(function(t){ (thCnt[t.n]=thCnt[t.n]||{})[r.code]=1; }); });
   var nTh=all.filter(function(r){ return rowTh(r).length>0; }).length;
+  var isDup=function(r){ return r.streak>=2; };
+  var nNew=all.filter(function(r){ return !isDup(r); }).length;
   var rows=all;
+  if(MT_NEW) rows=rows.filter(function(r){ return !isDup(r); });
   if(MT_VOL) rows=rows.filter(function(r){ return r.volTop===true; });
   if(MT_VAL) rows=rows.filter(function(r){ return r.valTop===true; });
   if(MT_THONLY) rows=rows.filter(function(r){ return rowTh(r).length>0; });
@@ -1012,31 +1021,39 @@ function paintMeet(){
     +'<label style="'+lab+'margin-left:16px"><input type="checkbox" id="mtVal"'+(MT_VAL?' checked':'')+' style="width:18px;height:18px"> 거래대금 상위</label>'
     +'<span class="tr-note" style="margin-top:0">전체 '+all.length+'개 중 '+nVal+'개</span>'
     +'<label style="'+lab+'margin-left:16px"><input type="checkbox" id="mtThOnly"'+(MT_THONLY?' checked':'')+' style="width:18px;height:18px"> 테마에 든 종목만</label>'
-    +'<span class="tr-note" style="margin-top:0">전체 '+all.length+'개 중 '+nTh+'개</span></div>';
+    +'<span class="tr-note" style="margin-top:0">전체 '+all.length+'개 중 '+nTh+'개</span>'
+    +'<label style="'+lab+'margin-left:16px"><input type="checkbox" id="mtNew"'+(MT_NEW?' checked':'')+' style="width:18px;height:18px"> 신규만</label>'
+    +'<span class="tr-note" style="margin-top:0">전체 '+all.length+'개 중 '+nNew+'개</span></div>';
   if(TH.length){
     h+='<div class="mfilter" style="align-items:center"><span style="font-size:15px;font-weight:700;color:#2f4257">지금 도는 테마</span>'
       +'<span class="tr-note" style="margin-top:0">갱신 '+esc(trDay(MT.theme.date||''))+'</span>'
       +'<label style="'+lab+'margin-left:16px;cursor:default">테마 상위 <input type="number" id="mtN" min="1" max="'+TH.length+'" value="'+MT_N+'" style="width:72px;height:34px;border:1px solid #d5dce4;border-radius:8px;padding:0 8px;font-size:15px"> 개</label></div>'
       +'<div class="mfilter">'+MT_TOP.map(function(t,i){
         var on=!!MT_SEL[t.name];
-        return '<button type="button" class="mt-th" data-i="'+i+'" style="border:1px solid '+(on?'#185fa5':'#d5dce4')+';background:'+(on?'#185fa5':'#fff')+';color:'+(on?'#fff':'#2f4257')+';border-radius:8px;padding:6px 10px;font-size:14px;cursor:pointer">'
+        return '<button type="button" class="mt-th" data-i="'+i+'" style="border:1px solid '+(on?'#185fa5':'#d5dce4')+';background:'+(on?'#185fa5':'#fff')+';color:'+(on?'#fff':'#2f4257')+';border-radius:8px;padding:8px 13px;font-size:17.5px;cursor:pointer">'
           +esc(t.rank)+'. '+esc(t.name)+' · 30일 '+n0(t.n30)+'건'+(t.cap?' 이상':'')+' · '+Object.keys(thCnt[t.name]||{}).length+'종목</button>';
       }).join('')+'</div>';
   }
   h+='<div class="card-title"><span>'+esc(trDay(MT.date))+'</span></div>';
   if(!rows.length) h+='<div class="mempty">'+TR_NONE+'</div>';
-  else h+='<div class="tr-wrap"><table><thead><tr><th>종목</th><th>시장</th><th>테마 / 업종</th><th>봉</th><th>함께 통과한 봉</th><th>현재가</th><th>목표가</th><th>남은 %</th><th>현재 선 기울기(하루 %)</th><th>과거 선 기울기(하루 %)</th><th>위험선</th><th>위험선까지 %</th><th>하향 횟수</th><th>상방 횟수</th><th>거래량 순위</th><th>거래대금 순위</th></tr></thead><tbody>'
-    +rows.map(function(r){
+  else{
+    var rNew=rows.filter(function(r){ return !isDup(r); }), rDup=rows.filter(isDup);   // 신규를 위에, 중복을 아래에 (묶음 안은 현재 선 기울기가 큰 순 그대로)
+    var sep=function(t){ return '<tr><td colspan="17" style="background:#f1f4f8;font-weight:700;color:#1b3a5c">'+t+'</td></tr>'; };
+    var line=function(r){
       var ts=rowTh(r), tcell=ts.length?ts.slice(0,3).map(function(t){ return t.a>0?'<b>'+esc(t.n)+'</b>':esc(t.n); }).join(', ')+(ts.length>3?' +'+(ts.length-3):'')   // 굵게 = 그 테마 블로그 글에 나온 종목
-        :(r.sector?'<span style="color:#9aa7b4">'+esc(r.sector)+'</span>':'—');
-      return '<tr><td><span class="mt-name" data-code="'+esc(r.code)+'" data-tf="'+esc(r.tf)+'" style="color:#185fa5;text-decoration:underline;cursor:pointer">'+esc(r.name)+'</span></td><td>'+esc(r.market)+'</td>'
+        :(r.sector?'<span style="color:#9aa7b4">'+esc(MT_BIO[r.sector]?'바이오':r.sector)+'</span>':'—');
+      return '<tr><td><span class="mt-name" data-code="'+esc(r.code)+'" data-tf="'+esc(r.tf)+'" style="color:#185fa5;text-decoration:underline;cursor:pointer">'+esc(r.name)+'</span></td>'
+        +'<td>'+(r.streak==null?'—':(isDup(r)?esc(r.streak):'신규'))+'</td><td>'+esc(r.market)+'</td>'
         +'<td>'+tcell+'</td>'
         +'<td>'+esc(MT_TF[r.tf]||r.tf)+'</td><td>'+esc((r['with']||[]).map(function(t){return MT_TF[t]||t;}).join(', '))+'</td>'
         +'<td>'+n0(r.close)+'</td><td>'+n0(r.target)+'</td><td>'+f(r.remainPct,2)+'</td>'
         +'<td>'+f(r.slopeCur,2)+'</td><td>'+f(r.slopePast,2)+'</td><td>'+n0(r.risk)+'</td><td>'+f(r.riskPct,2)+'</td>'
         +'<td>'+(r.down==null?'—':esc(r.down))+'</td><td>'+(r.up==null?'—':esc(r.up))+'</td>'
         +'<td>'+(r.volRank==null?'—':esc(r.volRank))+'</td><td>'+(r.valRank==null?'—':esc(r.valRank))+'</td></tr>';
-    }).join('')+'</tbody></table></div>';
+    };
+    h+='<div class="tr-wrap"><table><thead><tr><th>종목</th><th>며칠째</th><th>시장</th><th>테마 / 업종</th><th>봉</th><th>함께 통과한 봉</th><th>현재가</th><th>목표가</th><th>남은 %</th><th>현재 선 기울기(하루 %)</th><th>과거 선 기울기(하루 %)</th><th>위험선</th><th>위험선까지 %</th><th>하향 횟수</th><th>상방 횟수</th><th>거래량 순위</th><th>거래대금 순위</th></tr></thead><tbody>'
+    +sep('신규 '+rNew.length+'줄')+rNew.map(line).join('')+sep('중복 '+rDup.length+'줄')+rDup.map(line).join('')+'</tbody></table></div>';
+  }
   h+='</div>';
   box.innerHTML=h;
   if(window.fitTables) fitTables();
@@ -1069,6 +1086,7 @@ document.addEventListener('change',function(e){
   if(e.target&&e.target.id==='mtVol'){ MT_VOL=e.target.checked; paintMeet(); }
   if(e.target&&e.target.id==='mtVal'){ MT_VAL=e.target.checked; paintMeet(); }
   if(e.target&&e.target.id==='mtThOnly'){ MT_THONLY=e.target.checked; paintMeet(); }
+  if(e.target&&e.target.id==='mtNew'){ MT_NEW=e.target.checked; paintMeet(); }
   if(e.target&&e.target.id==='mtN'){ var v=parseInt(e.target.value,10); if(v>=1){ MT_N=v; paintMeet(); } else e.target.value=MT_N; }
 });
 
