@@ -22,7 +22,7 @@ BASE = "https://join-chart.vercel.app/api/export"
 TOKEN_FILE = os.path.join(os.path.expanduser("~"), ".joinchart_export_token")
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
-KINDS = ("track", "green", "morning", "m2down", "m2up", "meet")
+KINDS = ("track", "green", "morning", "m2down", "m2up", "meet", "theme")
 
 
 def token():
@@ -84,6 +84,8 @@ def counts(kind, dates, out):
     if kind == "green":
         return {"dates": len(dates), "docs": len(out["days"]), "rows": sum(len(d.get("rows") or []) for d in out["days"]),
                 "base": sum(1 for d in out["days"] for r in (d.get("rows") or []) if r.get("base"))}
+    if kind == "theme":
+        return {"dates": len(dates), "docs": len(out["days"]), "themes": sum(len(d.get("themes") or []) for d in out["days"])}
     c = {"dates": len(dates), "docs": len(out["days"]), "rows": sum(len(d.get("rows") or []) for d in out["days"])}
     if kind in ("m2down", "m2up"):
         c["overlap"] = sum(1 for d in out["days"] for r in (d.get("rows") or []) if r.get("overlap") is True)

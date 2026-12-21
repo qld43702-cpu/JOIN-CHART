@@ -7,6 +7,7 @@ JOIN-CHART 녹색선 만남 — 평일 저녁 9시 20분, GitHub Actions(meet.ym
   python meet.py --date YYYYMMDD    지난 날짜 것을 쌓는다 (그 날짜까지의 봉만 쓴다)
   python meet.py --redo             그 날짜 것이 이미 있어도 다시 계산해 바꾼다 (손으로 돌릴 때만)
   python meet.py --dry 파일.json     Firestore 대신 파일에 쌓는다 (시험용)
+  python meet.py --tag              이미 쌓인 날짜 것(--date 가 없으면 가장 최근)에 테마 · 업종만 다시 붙인다 (봉을 받지 않고 다른 값은 그대로)
 
 무엇을 찾는가
   화면의 두 녹색선(진한 선 · 흐린 선)이 모두 위로 향하고, 그 끝인 상승 목표가까지 아직 많이 남은 종목.
@@ -32,6 +33,9 @@ JOIN-CHART 녹색선 만남 — 평일 저녁 9시 20분, GitHub Actions(meet.ym
 봉: api/analyze.py 의 get_week_kr · get_day_kr · get_60m_kr 를 그대로 읽어 부른다(그 파일은 고치지 않음). 오늘 봉 덮어쓰기(t1102)는 하지 않는다(저녁에 돌아 봉이 끝난 뒤).
     주봉의 그 주 봉은 그 날짜까지의 일봉으로 만든다(지난 날짜를 쌓을 때 그 뒤 날짜가 섞이지 않게).
     LS 호출 한도(TR 마다 초당 1건) 때문에 종목을 하나씩 차례로 받는다.
+테마 · 업종 (이 메뉴만): 통과한 줄마다 가장 최근 주간 테마(theme.py 가 쌓은 theme_weeks)에서 그 종목이 든 테마를 순위 순으로 붙이고(themes),
+    네이버 업종 이름(sector)도 같이 붙인다. 화면이 "테마 상위 N개" 숫자에 따라 테마를 보이고, 그 안에 든 테마가 없으면 업종을 보인다.
+    그날 쓴 테마 순위표는 문서의 theme 에 같이 쌓는다. 테마 · 업종을 못 받아도 나머지는 그대로 쌓는다.
 저장(Firestore): meet_days/{YYYYMMDD} / meet_meta/dates · state.  통과한 줄만 쌓는다(한 줄 = 종목 + 봉 종류). 단계별 건수는 counts 에.
 기록(log)에는 건수만 찍는다 — 종목명·종목코드는 찍지 않는다.
 """
@@ -307,6 +311,73 @@ def bars_per_day(h1):
     return float(statistics.median(v)) if v else 1.0
 
 
+# ───────────── 테마 · 업종 ─────────────
+NIND = "https://m.stock.naver.com/api/stocks/industry"
+THEME_TOP = 15        # 건수를 찍을 때 쓰는 기준 (화면 "테마 상위 N개"의 처음 값)
+
+
+def sectors():
+    """네이버 업종: {종목코드: 업종 이름}. 못 받으면 {}"""
+    j = T._get_json(f"{NIND}?page=1&pageSize=100")
+    groups = [g for g in ((j or {}).get("groups") or []) if g.get("no") is not None and g.get("name")]
+    def one(g):
+        out = []; page = 1
+        while page < 20:
+            d = T._get_json(f"{NIND}/{g['no']}?page={page}&pageSize=100")
+            if d is None: return []
+            st = d.get("stocks") or []; out += [x.get("itemCode") for x in st]
+            if not st or len(out) >= int(d.get("totalCount") or 0): break
+            page += 1
+        return out
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        got = list(ex.map(one, groups))
+    out = {}
+    for g, codes in zip(groups, got):
+        for c in codes:
+            if c: out.setdefault(c, str(g['name']).strip())
+    return out
+
+
+def latest_theme(st):
+    """가장 최근 주간 테마 문서. 없으면 None"""
+    dates = st.all('theme_meta').get('dates', {}).get('list', [])
+    if not dates: return None
+    if hasattr(st, 'db'):
+        s = st.db.collection('theme_weeks').document(dates[-1]).get()
+        return s.to_dict() if s.exists else None
+    return st.all('theme_weeks').get(dates[-1])
+
+
+def attach(doc, st):
+    """통과한 줄마다 테마(순위 순)와 업종을 붙인다. 돌려주는 값: 건수 {테마 붙은 줄(상위 THEME_TOP 기준), 업종으로 붙은 줄, 둘 다 없는 줄, …}"""
+    try: th = latest_theme(st)
+    except Exception: th = None
+    try: sec = sectors()
+    except Exception: sec = {}
+    by = {}; lst = []
+    for t in ((th or {}).get('themes') or []):
+        lst.append({'name': t.get('name'), 'rank': t.get('rank'), 'perDay': t.get('perDay'), 'n7': t.get('n7'), 'n30': t.get('n30')})
+        for s in t.get('stocks') or []:
+            by.setdefault(s.get('code'), []).append({'r': t.get('rank'), 'n': t.get('name')})
+    rows = doc.get('rows') or []
+    for r in rows:
+        r['themes'] = sorted(by.get(r.get('code'), []), key=lambda x: x['r'] or 0)
+        r['sector'] = sec.get(r.get('code'))
+    doc['theme'] = {'date': th.get('date'), 'updatedAt': th.get('updatedAt'), 'src': th.get('src'), 'list': lst} if th else None
+    doc['sectorSrc'] = '네이버 업종' if sec else None
+    top = lambda r: any((x['r'] or 999) <= THEME_TOP for x in r['themes'])
+    c = {'rows': len(rows), 'themeTop': sum(1 for r in rows if top(r)), 'themeAny': sum(1 for r in rows if r['themes']),
+         'sector': sum(1 for r in rows if not top(r) and r['sector']), 'none': sum(1 for r in rows if not top(r) and not r['sector']),
+         'themeDate': th.get('date') if th else None, 'sectorStocks': len(sec)}
+    doc.setdefault('counts', {})['tag'] = c
+    return c
+
+
+def tag_line(c):
+    return (f"테마 · 업종 붙이기: 주간 테마 {c['themeDate'] or '없음'} / 업종 {'네이버 업종 ' + str(c['sectorStocks']) + '종목' if c['sectorStocks'] else '받지 못함'} / "
+            f"줄 {c['rows']} 가운데 테마 상위 {THEME_TOP}개에 든 줄 {c['themeTop']} (순위와 상관없이 테마가 있는 줄 {c['themeAny']}) · 업종으로 붙은 줄 {c['sector']} · 둘 다 없는 줄 {c['none']}")
+
+
 def new_counts(): return {tf: {k: 0 for k in STAGES} for tf, _, _ in TFS}
 
 
@@ -338,6 +409,23 @@ def main():
     day = a[a.index("--date") + 1] if "--date" in a and a.index("--date") + 1 < len(a) else ''
     day = day if re.fullmatch(r"\d{8}", day or '') else None
     redo = "--redo" in a
+
+    if "--tag" in a:                                      # 이미 쌓인 날짜 것에 테마 · 업종만 붙인다
+        st = T.FileStore(dry) if dry else T.FireStore()
+        dates = st.all('meet_meta').get('dates', {}).get('list', [])
+        if not dates or (day and day not in dates):
+            print("그 날짜 자료가 없음 — 아무것도 바꾸지 않음"); return
+        d = day or dates[-1]
+        if hasattr(st, 'db'):
+            s = st.db.collection('meet_days').document(d).get(); doc = s.to_dict() if s.exists else None
+        else:
+            doc = st.all('meet_days').get(d)
+        if not doc:
+            print("그 날짜 자료가 없음 — 아무것도 바꾸지 않음"); return
+        c = attach(doc, st)
+        st.put('meet_days', d, doc); st.close()
+        print(f"{d} " + tag_line(c), flush=True)
+        return
 
     items, day, live = targets(day)
     nowk = _dt.datetime.now(_KST)
@@ -384,6 +472,8 @@ def main():
            'counts': {'target': len(items), 'targetVol': nvol, 'targetVal': nval, 'targetBoth': nboth, 'noFetch': nofetch, 'noBar': nobar,
                       'tf': call, 'tfVol': cvol, 'tfVal': cval, 'final': final, 'rows': len(rows),
                       'stocks': len({r['code'] for r in rows}), 'secs': secs, 'volSrc': '네이버' if live else '야후'}}
+    try: tagc = attach(doc, st)
+    except Exception: tagc = None
     st.put('meet_days', day, doc)
     dates = sorted(set(dates + [day]))
     st.put('meet_meta', 'dates', {'list': dates})
@@ -391,6 +481,7 @@ def main():
     st.close()
     print(f"{day} 저장: 대상 {len(items)} (거래량 상위 {nvol} · 거래대금 상위 {nval} · 겹침 {nboth}) / 봉 못 받음 {nofetch} / 그날 봉 없음 {nobar} / 통과 줄 {len(rows)} (종목 {doc['counts']['stocks']}) / 순위 출처 {doc['counts']['volSrc']}", flush=True)
     print(f"  최종 줄: 전체 {final['all']} / 거래량 상위 {final['vol']} / 거래대금 상위 {final['val']} / 거래량 상위만 {final['volOnly']} / 거래대금 상위만 {final['valOnly']} / 겹침 {final['both']}", flush=True)
+    print("  " + (tag_line(tagc) if tagc else "테마 · 업종 붙이기: 실패(나머지는 그대로 쌓음)"), flush=True)
     name = {'60': '60분봉', 'D': '일봉', 'W': '주봉'}
     for label, cs in (("합친 대상", call), ("거래량 상위", cvol), ("거래대금 상위", cval)):
         for tf, _, _ in TFS:

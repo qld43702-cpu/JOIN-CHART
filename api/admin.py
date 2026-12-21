@@ -92,6 +92,7 @@ def _m2down(date, pre='m2down'):
     s=db.collection(pre+'_days').document(date).get()
     doc=s.to_dict() if s.exists else {}
     out.update({'date':date,'greenSaved':doc.get('greenSaved'),'trackSaved':doc.get('trackSaved'),'counts':doc.get('counts') or {},'rows':doc.get('rows') or [],'dayUpdatedAt':doc.get('updatedAt') or ''})
+    if pre=='meet': out['theme']=doc.get('theme')          # 그날 붙인 주간 테마 순위표 (meet.py 가 같이 쌓은 것)
     return out
 
 class handler(BaseHTTPRequestHandler):
