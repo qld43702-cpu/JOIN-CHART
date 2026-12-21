@@ -7,6 +7,7 @@ JOIN-CHART 주간 테마 — 일요일에 한 번, GitHub Actions(theme.yml) 에
   python theme.py                  Firestore 에 쌓는다 (환경변수 FIREBASE_SERVICE_ACCOUNT_JSON)
   python theme.py --dry 파일.json   Firestore 대신 파일에 쌓는다 (시험용)
   python theme.py --limit 20       앞의 테마 20개만 (시험용)
+  python theme.py --src bing       구글을 건너뛰고 빙 뉴스 피드로 받는다 (시험용)
   python theme.py --queries 파일    검색어 목록만 파일로 남기고 끝낸다 (테마 이름 → 검색어. 뉴스는 받지 않음)
 
 후보: 네이버 테마 이름 전부 (m.stock.naver.com/api/stocks/theme).
@@ -22,7 +23,10 @@ JOIN-CHART 주간 테마 — 일요일에 한 번, GitHub Actions(theme.yml) 에
 종목 편성: 테마의 종목 = 네이버 테마 구성(그 테마에 든 종목). 네이버 구성에 없는 종목은 기사에 여러 번 나와도 넣지 않는다.
     종목마다 그 테마로 받은 기사 제목(매체 이름은 뗀다)에 종목명이 나온 기사 수(n)를 같이 쌓는다(안 나왔으면 0).
     종목명은 전체 종목 이름 가운데 긴 이름부터 맞춘다(짧은 이름이 긴 이름의 일부로 잡히지 않게). 이름 앞 글자가 한글·영문·숫자면 낱말 중간이라 보고 세지 않는다.
-피드가 막히거나 실패가 많으면 저장하지 않고 끝낸다(지난주 것이 그대로 쓰인다).
+피드가 막히면(연속 실패) PAUSE 초 쉬었다가 못 받은 검색어부터 이어 받는다(PAUSE_MAX 번까지).
+    그래도 구글에서 못 받은 검색어가 남으면, 받은 것을 버리고 빙 뉴스 검색 피드(RSS, 열쇠 없음)로 처음부터 다시 받는다 — 두 출처를 섞어 순위를 내지 않는다.
+    빙: 검색어마다 최근 1주 를 쪽을 넘기며(한 쪽 10건, BING_PAGES 쪽까지) 받고 최근 1달 을 두 쪽 받는다. 종목명은 제목과 요약에서 찾는다.
+    빙도 막히면 저장하지 않고 끝낸다(지난주 것이 그대로 쓰인다). 무엇으로 받았는지는 src 에 적는다.
 저장(Firestore): theme_weeks/{YYYYMMDD} / theme_meta/dates · state.
 기록(log)에는 건수만 찍는다 — 종목명·종목코드는 찍지 않는다.
 """
@@ -39,8 +43,13 @@ _KST = T._KST
 DAYS = 30             # 쓰는 기사: 작성일이 최근 30일 안
 RATE_DAYS = 7         # 하루 건수를 내는 날 수 (어제까지)
 DENSE = 30            # 최근 7일 피드가 이 건수 이상이면 하루씩 더 받는다
-GAP = 0.45            # 피드 요청 사이 쉬는 초
+GAP = 0.6             # 피드 요청 사이 쉬는 초
+PAUSE = 300           # 피드가 막혔을 때 쉬는 초
+PAUSE_MAX = 2         # 쉬었다 이어 받기를 되풀이하는 횟수
+BING_PAGES = 10       # 빙: 최근 1주 를 넘겨 받는 쪽 수 (한 쪽 10건)
 SRC = "구글 뉴스 검색 피드(RSS)"
+SRC_BING = "빙 뉴스 검색 피드(RSS)"
+BBASE = "https://www.bing.com/news/search?format=rss&setlang=ko&cc=KR&mkt=ko-KR&q="
 GBASE = "https://news.google.com/rss/search?hl=ko&gl=KR&ceid=KR:ko&q="
 NTHEME = "https://m.stock.naver.com/api/stocks/theme"
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"}
@@ -55,7 +64,7 @@ class Blocked(Exception): pass
 def feed(q):
     """구글 뉴스 검색 피드 한 번. 돌려주는 값: [(기사 id, 작성 시각(KST), 제목)] — 받지 못하면 None"""
     url = GBASE + urllib.parse.quote(q)
-    for attempt in range(5):
+    for attempt in range(3):
         wait = GAP - (time.time() - _last[0])
         if wait > 0: time.sleep(wait)
         _last[0] = time.time(); CALLS['feed'] += 1
@@ -78,9 +87,41 @@ def feed(q):
             return out
         except Exception:
             CALLS['retry'] += 1
-            time.sleep((3, 8, 20, 40, 60)[attempt])
+            time.sleep((3, 8, 20)[attempt])
     CALLS['fail'] += 1; _streak[0] += 1
-    if _streak[0] >= 6: raise Blocked()
+    if _streak[0] >= 3: raise Blocked()
+    return None
+
+
+def bing(q, interval, first):
+    """빙 뉴스 검색 피드 한 쪽. interval: '8' = 최근 1주, '9' = 최근 1달. [(기사 id, 작성 시각(KST), 제목 + 요약)] — 받지 못하면 None"""
+    url = BBASE + urllib.parse.quote(q) + "&qft=" + urllib.parse.quote(f'interval="{interval}"') + (f"&first={first}" if first > 1 else "")
+    for attempt in range(3):
+        wait = GAP - (time.time() - _last[0])
+        if wait > 0: time.sleep(wait)
+        _last[0] = time.time(); CALLS['feed'] += 1
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=20) as r:
+                txt = r.read().decode("utf-8", "replace")
+            if "<rss" not in txt[:600]: raise ValueError("rss 아님")
+            out = []
+            for it in re.findall(r"<item>(.*?)</item>", txt, re.S):
+                t = re.search(r"<title>(.*?)</title>", it, re.S); p = re.search(r"<pubDate>(.*?)</pubDate>", it, re.S)
+                l = re.search(r"<link>(.*?)</link>", it, re.S); d = re.search(r"<description>(.*?)</description>", it, re.S)
+                if not (t and p): continue
+                try: when = email.utils.parsedate_to_datetime(p.group(1)).astimezone(_KST)
+                except Exception: continue
+                title = html.unescape(t.group(1)).strip()
+                m = re.search(r"[?&]url=([^&]+)", html.unescape(l.group(1))) if l else None
+                gid = urllib.parse.unquote(m.group(1)) if m else title
+                out.append((gid, when, title + " " + re.sub(r"<[^>]+>", " ", html.unescape(d.group(1))) if d else title))
+            _streak[0] = 0
+            return out
+        except Exception:
+            CALLS['retry'] += 1
+            time.sleep((3, 8, 20)[attempt])
+    CALLS['fail'] += 1; _streak[0] += 1
+    if _streak[0] >= 3: raise Blocked()
     return None
 
 
@@ -209,29 +250,73 @@ def main():
     print(f"테마 {len(themes)}개 → 합친 뒤 {len(groups)}개 / 검색어 {len(qs)}개 / 구성을 못 받은 테마 {nomem}개 / 종목명 {len(allnames)}개", flush=True)
 
     lo = today - _dt.timedelta(days=DAYS)
-    art = {}; dense = 0; empty = 0
-    try:
-        for i, q in enumerate(qs):
-            got = {}; ph = '"' + q + '"'                    # 정확한 구절
-            r7 = feed(ph + " when:7d"); r30 = feed(ph + f" when:{DAYS}d")
-            for r in (r7, r30):
-                for gid, when, title in (r or []): got[gid] = (when, title)
-            if r7 and len(r7) >= DENSE:
-                dense += 1
-                for k in range(0, RATE_DAYS + 1):
-                    d = today - _dt.timedelta(days=k)
-                    for gid, when, title in (feed(f"{ph} after:{d - _dt.timedelta(days=1)} before:{d + _dt.timedelta(days=1)}") or []): got[gid] = (when, title)
-            art[q] = {g: v for g, v in got.items() if lo <= v[0].date() <= today}
-            if not art[q]: empty += 1
-            if i % 40 == 0: print(f"  검색어 {i}/{len(qs)} · 호출 {CALLS['feed']} · {int(time.time() - t0)}초", flush=True)
-    except Blocked:
-        raise SystemExit(f"뉴스 피드가 막힘 (호출 {CALLS['feed']}, 실패 {CALLS['fail']}) — 저장하지 않고 끝냄")
+
+    def one_google(q):
+        """검색어 하나. 한 번이라도 못 받으면 None (그 검색어는 나중에 처음부터 다시 받는다)"""
+        got = {}; ph = '"' + q + '"'                        # 정확한 구절
+        r7 = feed(ph + " when:7d"); r30 = feed(ph + f" when:{DAYS}d")
+        if r7 is None or r30 is None: return None
+        rs = [r7, r30]
+        if len(r7) >= DENSE:
+            for k in range(0, RATE_DAYS + 1):
+                d = today - _dt.timedelta(days=k)
+                r = feed(f"{ph} after:{d - _dt.timedelta(days=1)} before:{d + _dt.timedelta(days=1)}")
+                if r is None: return None
+                rs.append(r)
+        for r in rs:
+            for gid, when, title in r: got[gid] = (when, title)
+        return {g: v for g, v in got.items() if lo <= v[0].date() <= today}, len(r7) >= DENSE
+
+    def one_bing(q):
+        got = {}; ph = '"' + q + '"'; pages = 0
+        for iv, maxp in (('8', BING_PAGES), ('9', 2)):
+            for k in range(maxp):
+                r = bing(ph, iv, 1 + 10 * k)
+                if r is None: return None
+                new = [x for x in r if x[0] not in got]
+                for gid, when, text in r: got[gid] = (when, text)
+                if iv == '8': pages += 1
+                if len(r) < 10 or not new: break
+        return {g: v for g, v in got.items() if lo <= v[0].date() <= today}, pages > 3
+
+    def collect(one, max_pause):
+        """모든 검색어를 받는다. 돌려주는 값: (기사들, 하루씩·여러 쪽 더 받은 검색어 수, 쉰 횟수) — 끝내 못 받으면 None"""
+        art = {}; dense = 0; pauses = 0; todo = list(qs); _streak[0] = 0
+        while todo:
+            left = []
+            try:
+                for q in todo:
+                    v = one(q)
+                    if v is None: left.append(q); continue
+                    art[q] = v[0]; dense += 1 if v[1] else 0
+                    if len(art) % 40 == 0: print(f"  검색어 {len(art)}/{len(qs)} · 호출 {CALLS['feed']} · {int(time.time() - t0)}초", flush=True)
+            except Blocked:
+                left += [x for x in todo if x not in art and x not in left]
+            if not left: break
+            pauses += 1
+            if pauses > max_pause:
+                print(f"  피드가 막힘 — 못 받은 검색어 {len(left)}개 (호출 {CALLS['feed']})", flush=True); return None
+            print(f"  피드가 막힘 — {PAUSE}초 쉬고 못 받은 검색어 {len(left)}개를 이어 받음 ({pauses}번째)", flush=True)
+            time.sleep(PAUSE); _streak[0] = 0
+            todo = left
+        return art, dense, pauses
+
+    src = SRC; got = None
+    if "--src" not in a or a[a.index("--src") + 1] != "bing":
+        got = collect(one_google, PAUSE_MAX)
+    if got is None:
+        src = SRC_BING
+        print(f"  {SRC_BING} 로 처음부터 다시 받음", flush=True)
+        got = collect(one_bing, 1)
+    if got is None: raise SystemExit("뉴스 피드가 모두 막힘 — 저장하지 않고 끝냄")
+    art, dense, pauses = got
+    empty = sum(1 for q in qs if not art[q])
 
     uniq = {}
     for q in art: uniq.update(art[q])
-    print(f"검색어 {len(qs)}개 · 하루씩 더 받은 검색어 {dense}개 · 기사가 없는 검색어 {empty}개 · 기사 {len(uniq)}건(겹치지 않게) · 실패 {CALLS['fail']}", flush=True)
-    if CALLS['fail'] > len(qs) * 0.05 or (not limit and len(uniq) < 200):
-        raise SystemExit("뉴스 피드가 비어 오거나 실패가 많음 — 저장하지 않고 끝냄")
+    print(f"검색어 {len(qs)}개 · 하루씩 더 받은 검색어 {dense}개 · 기사가 없는 검색어 {empty}개 · 기사 {len(uniq)}건(겹치지 않게) · 쉬었다 이어 받은 횟수 {pauses}", flush=True)
+    if not limit and len(uniq) < 200:
+        raise SystemExit("뉴스 피드가 비어 옴 — 저장하지 않고 끝냄")
     found = {g: nm.find(v[1]) for g, v in uniq.items()}
 
     r_lo = today - _dt.timedelta(days=RATE_DAYS); r_hi = today - _dt.timedelta(days=1)
@@ -251,10 +336,10 @@ def main():
 
     secs = int(time.time() - t0)
     stamp = _dt.datetime.now(_KST).strftime("%Y-%m-%d %H:%M")
-    doc = {'date': day, 'updatedAt': stamp, 'src': SRC, 'themes': rows,
+    doc = {'date': day, 'updatedAt': stamp, 'src': src, 'themes': rows,
            'counts': {'naverThemes': len(themes), 'themes': len(rows), 'merged': sum(len(r['members']) for r in rows if len(r['members']) > 1),
                       'queries': len(qs), 'dense': dense, 'empty': empty, 'articles': len(uniq),
-                      'feedCalls': CALLS['feed'], 'feedRetry': CALLS['retry'], 'feedFail': CALLS['fail'], 'naverCalls': CALLS['naver'], 'secs': secs,
+                      'feedCalls': CALLS['feed'], 'feedRetry': CALLS['retry'], 'feedFail': CALLS['fail'], 'pauses': pauses, 'naverCalls': CALLS['naver'], 'secs': secs,
                       'noMembers': nomem, 'pairs': sum(r['nStocks'] for r in rows), 'pairsInArt': sum(r['nArt'] for r in rows),
                       'stocks': len({s['code'] for r in rows for s in r['stocks']}), 'zero': sum(1 for r in rows if r['n30'] == 0)}}
     st = T.FileStore(dry) if dry else T.FireStore()
@@ -266,7 +351,7 @@ def main():
     st.close()
     c = doc['counts']
     print(f"{day} 저장: 네이버 테마 {c['naverThemes']} → 합친 뒤 {c['themes']} (합쳐진 테마 {c['merged']}) / 테마–종목 짝 {c['pairs']} (종목 {c['stocks']}), 그중 기사에 나온 짝 {c['pairsInArt']} / 30일 기사가 없는 테마 {c['zero']}", flush=True)
-    print(f"  호출: 뉴스 피드 {c['feedCalls']} (다시 부름 {c['feedRetry']}, 끝내 실패 {c['feedFail']}) · 네이버 {c['naverCalls']} / {secs}초 / 출처 {SRC}", flush=True)
+    print(f"  호출: 뉴스 피드 {c['feedCalls']} (다시 부름 {c['feedRetry']}, 쉬었다 이어 받음 {c['pauses']}번) · 네이버 {c['naverCalls']} / {secs}초 / 출처 {src}", flush=True)
     print("  순위 상위 30 (테마 · 하루 건수 · 7일 · 30일 · 종목 수 · 기사에 나온 종목 수)", flush=True)
     for r in rows[:30]: print(f"   {r['rank']:>2}. {r['name']} · {r['perDay']} · {r['n7']} · {r['n30']} · {r['nStocks']} · {r['nArt']}", flush=True)
 
