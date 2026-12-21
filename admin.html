@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1797929580 -->
+<!-- BUILD:1797897377 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -149,10 +149,10 @@ th.c-memo,td.c-memo{width:100%}
 /* 녹색선 아래 종목 (표·버튼은 추적 리포트 것을 그대로 쓴다) */
 #page-meet table{font-size:20px}
 #page-meet th{font-size:17.5px}
-#page-meet table{width:auto}
-#page-meet th,#page-meet td{padding-left:4px;padding-right:4px}
+#page-meet th,#page-meet td{padding-left:5px;padding-right:5px}
+#page-meet th.mt-n{width:1px}#page-meet th.mt-w1{width:30%}#page-meet th.mt-w2{width:70%}
 #page-meet .mt-r{text-align:right}
-#page-meet td.mt-thm{overflow:hidden;text-overflow:ellipsis}
+#page-meet td.mt-thm{white-space:normal}
 .gr-th{cursor:pointer;white-space:nowrap}
 .gr-name{color:#185fa5;text-decoration:underline;cursor:pointer}
 .gr-tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:10px;border:1px solid #d5dce4;color:#56687c;font-size:12px;font-weight:600;white-space:nowrap}
@@ -987,15 +987,8 @@ var MT_N=15, MT_SEL={}, MT_THONLY=false, MT_TOP=[];
 var MT_BIO={'제약':1,'생물공학':1,'생명과학도구및서비스':1,'건강관리장비와용품':1,'건강관리기술':1,'건강관리업체및서비스':1};
 // 신규 · 중복: meet.py 가 줄마다 쌓은 streak(오늘을 포함해 연속으로 목록에 든 거래일 수. 1 = 신규, 2 이상 = 중복). MT_NEW = 신규만
 var MT_NEW=false;
-// 표를 한 화면에: MT_MK = 시장 표기, MT_THW = "테마 / 업종" 칸 글자 폭 상한(px), thW = 테마 k개를 적었을 때의 글자 폭(표 본문 글자 크기 20px 기준)
-var MT_MK={'코스피':'P','코스닥':'D'}, MT_THW=150, MT_CX=null;
-function thW(ts,k){
-  if(!MT_CX) MT_CX=document.createElement('canvas').getContext('2d');
-  var fam=getComputedStyle(document.body).fontFamily, w=0;
-  var m=function(s,b){ MT_CX.font=(b?'700 ':'400 ')+'20px '+fam; return MT_CX.measureText(s).width; };
-  ts.slice(0,k).forEach(function(t,i){ w+=m(t.n,t.a>0)+(i?m(', ',false):0); });
-  return w+(ts.length>k?m(' +'+(ts.length-k),false):0);
-}
+// 표: MT_MK = 시장 표기
+var MT_MK={'코스피':'P','코스닥':'D'};
 async function loadMeet(date){
   var r; try{ r=await jcApi('/api/admin?view=meet'+(date?'&date='+encodeURIComponent(date):'')); }catch(e){ r=null; }
   MT=(r&&r.dates)?r:null; paintMeet();
@@ -1053,19 +1046,11 @@ function paintMeet(){
     var rNew=rows.filter(function(r){ return !isDup(r); }), rDup=rows.filter(isDup);   // 신규를 위에, 중복을 아래에 (묶음 안은 현재 선 기울기가 큰 순 그대로)
     var sep=function(t){ return '<tr><td colspan="17" style="background:#f1f4f8;font-weight:700;color:#1b3a5c">'+t+'</td></tr>'; };
     var line=function(r){
-      // 테마는 3개까지 보이되, 칸 폭 상한(MT_THW)을 넘으면 넘는 이름을 "+N" 으로 줄인다(적어도 하나는 보인다). 굵게 = 그 테마 블로그 글에 나온 종목
-      var ts=rowTh(r), k=Math.min(3,ts.length), tcell, ttip='';
-      if(ts.length){
-        for(;k>1;k--){ if(thW(ts,k)<=MT_THW) break; }
-        tcell=ts.slice(0,k).map(function(t){ return t.a>0?'<b>'+esc(t.n)+'</b>':esc(t.n); }).join(', ')+(ts.length>k?' +'+(ts.length-k):'');
-        ttip=ts.map(function(t){ return t.n; }).join(', ');
-      }else{
-        var sn=r.sector?(MT_BIO[r.sector]?'바이오':r.sector):'';
-        tcell=sn?'<span style="color:#9aa7b4">'+esc(sn)+'</span>':'—'; ttip=sn;
-      }
+      var ts=rowTh(r), tcell=ts.length?ts.slice(0,3).map(function(t){ return t.a>0?'<b>'+esc(t.n)+'</b>':esc(t.n); }).join(', ')+(ts.length>3?' +'+(ts.length-3):'')   // 굵게 = 그 테마 블로그 글에 나온 종목
+        :(r.sector?'<span style="color:#9aa7b4">'+esc(MT_BIO[r.sector]?'바이오':r.sector)+'</span>':'—');
       return '<tr><td><span class="mt-name" data-code="'+esc(r.code)+'" data-tf="'+esc(r.tf)+'" style="color:#185fa5;text-decoration:underline;cursor:pointer">'+esc(r.name)+'</span></td>'
         +'<td>'+(r.streak==null?'—':(isDup(r)?esc(r.streak):'신규'))+'</td><td title="'+esc(r.market)+'">'+esc(MT_MK[r.market]||r.market)+'</td>'
-        +'<td class="mt-thm" style="max-width:'+(MT_THW+10)+'px" title="'+esc(ttip)+'">'+tcell+'</td>'
+        +'<td class="mt-thm">'+tcell+'</td>'
         +'<td>'+esc(MT_TF[r.tf]||r.tf)+'</td><td>'+esc((r['with']||[]).map(function(t){return MT_TF[t]||t;}).join(', '))+'</td>'
         +'<td class="mt-r">'+n0(r.close)+'</td><td class="mt-r">'+n0(r.target)+'</td><td class="mt-r">'+f(r.remainPct,2)+'</td>'
         +'<td class="mt-r">'+f(r.slopeCur,2)+'</td><td class="mt-r">'+f(r.slopePast,2)+'</td><td class="mt-r">'+n0(r.risk)+'</td><td class="mt-r">'+f(r.riskPct,2)+'</td>'
@@ -1073,10 +1058,11 @@ function paintMeet(){
         +'<td class="mt-r">'+(r.volRank==null?'—':esc(r.volRank))+'</td><td class="mt-r">'+(r.valRank==null?'—':esc(r.valRank))+'</td></tr>';
     };
     // 칸 이름: [보이는 이름(\n = 줄 바꿈), 원래 이름(줄였을 때만 — 마우스를 올리면 보인다), 숫자 칸인가(오른쪽 맞춤)]
+    // 종목 · 테마 / 업종 말고는 내용에 맞는 폭만 쓴다(mt-n). 남는 폭은 그 두 칸이 3 : 7 로 나눠 갖고(mt-w1 · mt-w2), 테마 / 업종 칸만 줄이 넘어간다.
     var heads=[['종목'],['며칠째'],['시장'],['테마 / 업종'],['봉'],['함께','함께 통과한 봉'],['현재가','',1],['목표가','',1],['남은 %','',1],
       ['현재\n기울기','현재 선 기울기(하루 %)',1],['과거\n기울기','과거 선 기울기(하루 %)',1],['위험선','',1],['위험선 %','위험선까지 %',1],
       ['하향','하향 횟수',1],['상방','상방 횟수',1],['량\n순위','거래량 순위',1],['대금\n순위','거래대금 순위',1]];
-    h+='<div class="tr-wrap"><table><thead><tr>'+heads.map(function(c){ return '<th'+(c[2]?' class="mt-r"':'')+(c[1]?' title="'+esc(c[1])+'"':'')+'>'+esc(c[0]).replace('\n','<br>')+'</th>'; }).join('')+'</tr></thead><tbody>'
+    h+='<div class="tr-wrap"><table><thead><tr>'+heads.map(function(c){ var cl=(c[2]?'mt-r ':'')+(c[0]==='종목'?'mt-w1':(c[0]==='테마 / 업종'?'mt-w2':'mt-n')); return '<th'+(cl?' class="'+cl+'"':'')+(c[1]?' title="'+esc(c[1])+'"':'')+'>'+esc(c[0]).replace('\n','<br>')+'</th>'; }).join('')+'</tr></thead><tbody>'
     +sep('신규 '+rNew.length+'줄')+rNew.map(line).join('')+sep('중복 '+rDup.length+'줄')+rDup.map(line).join('')+'</tbody></table></div>';
   }
   h+='</div>';
