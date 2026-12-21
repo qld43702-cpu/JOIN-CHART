@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1797853725 -->
+<!-- BUILD:1797861700 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -1020,14 +1020,14 @@ function paintMeet(){
       +'<div class="mfilter">'+MT_TOP.map(function(t,i){
         var on=!!MT_SEL[t.name];
         return '<button type="button" class="mt-th" data-i="'+i+'" style="border:1px solid '+(on?'#185fa5':'#d5dce4')+';background:'+(on?'#185fa5':'#fff')+';color:'+(on?'#fff':'#2f4257')+';border-radius:8px;padding:6px 10px;font-size:14px;cursor:pointer">'
-          +esc(t.rank)+'. '+esc(t.name)+' · 하루 '+f(t.perDay,1)+'건 · '+Object.keys(thCnt[t.name]||{}).length+'종목</button>';
+          +esc(t.rank)+'. '+esc(t.name)+' · 30일 '+n0(t.n30)+'건'+(t.cap?' 이상':'')+' · '+Object.keys(thCnt[t.name]||{}).length+'종목</button>';
       }).join('')+'</div>';
   }
   h+='<div class="card-title"><span>'+esc(trDay(MT.date))+'</span></div>';
   if(!rows.length) h+='<div class="mempty">'+TR_NONE+'</div>';
   else h+='<div class="tr-wrap"><table><thead><tr><th>종목</th><th>시장</th><th>테마 / 업종</th><th>봉</th><th>함께 통과한 봉</th><th>현재가</th><th>목표가</th><th>남은 %</th><th>현재 선 기울기(하루 %)</th><th>과거 선 기울기(하루 %)</th><th>위험선</th><th>위험선까지 %</th><th>하향 횟수</th><th>상방 횟수</th><th>거래량 순위</th><th>거래대금 순위</th></tr></thead><tbody>'
     +rows.map(function(r){
-      var ts=rowTh(r), tcell=ts.length?ts.slice(0,3).map(function(t){ return t.a>0?'<b>'+esc(t.n)+'</b>':esc(t.n); }).join(', ')+(ts.length>3?' +'+(ts.length-3):'')   // 굵게 = 그 테마 기사에 나온 종목
+      var ts=rowTh(r), tcell=ts.length?ts.slice(0,3).map(function(t){ return t.a>0?'<b>'+esc(t.n)+'</b>':esc(t.n); }).join(', ')+(ts.length>3?' +'+(ts.length-3):'')   // 굵게 = 그 테마 블로그 글에 나온 종목
         :(r.sector?'<span style="color:#9aa7b4">'+esc(r.sector)+'</span>':'—');
       return '<tr><td><span class="mt-name" data-code="'+esc(r.code)+'" data-tf="'+esc(r.tf)+'" style="color:#185fa5;text-decoration:underline;cursor:pointer">'+esc(r.name)+'</span></td><td>'+esc(r.market)+'</td>'
         +'<td>'+tcell+'</td>'

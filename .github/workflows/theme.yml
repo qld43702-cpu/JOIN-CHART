@@ -1,12 +1,17 @@
 name: 주간 테마 쌓기
 
 # 관리자 화면 "녹색선 만남"에 붙일 테마 순위와 테마별 종목. 결과는 Firestore 에만 쌓고 저장소에는 아무것도 남기지 않는다.
-# 공개 주소만 읽는다(네이버 테마 이름 · 구글 뉴스 검색 피드). 뉴스 쪽 열쇠는 쓰지 않는다.
+# 공개 주소만 읽는다(네이버 테마 이름·구성 · 네이버 블로그 검색). 열쇠는 쓰지 않는다.
 on:
   schedule:
-    # 한국시간 일요일 오전 7시 (UTC 토요일 22:00). 20분쯤 걸린다. 실패하면 지난주 것이 그대로 쓰인다.
+    # 한국시간 일요일 오전 7시 (UTC 토요일 22:00). 실패하면 지난주 것이 그대로 쓰인다.
     - cron: '0 22 * * 6'
   workflow_dispatch:   # 수동 실행 버튼
+    inputs:
+      probe:
+        description: '시험만: 블로그 검색 주소를 쉬지 않고 이 횟수만큼 불러 막히는지 본다 (저장하지 않음. 비우면 평소대로 쌓음)'
+        type: string
+        default: ''
 
 concurrency:
   group: theme
@@ -31,4 +36,6 @@ jobs:
       - name: 주간 테마 쌓기
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
-        run: python theme.py
+          THEME_PROBE: ${{ inputs.probe }}
+        run: |
+          if [ -n "$THEME_PROBE" ]; then python theme.py --probe "$THEME_PROBE"; else python theme.py; fi
