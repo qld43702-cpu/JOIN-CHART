@@ -90,10 +90,10 @@ def _morning(db, lo, hi, lst):
 
 # ===== 점검용(임시) — LS 조회 TR 을 그대로 불러 응답을 돌려준다. 조회 TR 만(주문 경로 없음), 저장·기록 없음 =====
 #  GET /api/export?kind=lsprobe   요청 헤더 X-Probe = JSON
-#      {"tr":"t8410","path":"chart"|"md","body":{…InBlock 인자},"repeat":1,"pages":1,"gap":0}
+#      {"tr":"t8410","path":"chart"|"md"|"sector","body":{…InBlock 인자},"repeat":1,"pages":1,"gap":0}
 #      repeat = 같은 호출을 되풀이(호출 한도 확인)   pages = 이어 받기(연속조회) 쪽 수   gap = 호출 사이 쉬는 초
 #  종목·인자는 주소가 아니라 헤더로 받는다(요청 주소는 서버 기록에 남는다).
-_PROBE_PATH={'chart':'/stock/chart','md':'/stock/market-data'}
+_PROBE_PATH={'chart':'/stock/chart','md':'/stock/market-data','sector':'/stock/sector'}   # sector = 테마 조회(t1531·t1532·t1537·t8425)
 def _lsprobe(headers):
     import time, requests
     import analyze as A
