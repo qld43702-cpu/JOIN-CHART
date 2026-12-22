@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1797901472 -->
+<!-- BUILD:1797905502 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -147,12 +147,35 @@ th.c-memo,td.c-memo{width:100%}
 .tr-sub{font-size:16px;font-weight:700;color:#1b3a5c;margin:18px 0 10px;display:flex;align-items:center;justify-content:space-between}
 .tr-note{color:#56687c;font-size:14px;margin-top:12px}
 /* 녹색선 아래 종목 (표·버튼은 추적 리포트 것을 그대로 쓴다) */
-#page-meet table{font-size:20px}
-#page-meet th{font-size:17.5px}
-#page-meet th,#page-meet td{padding-left:5px;padding-right:5px}
-#page-meet th.mt-n{width:1px}#page-meet th.mt-w1{width:30%}#page-meet th.mt-w2{width:70%}
+#page-meet .mt-box{overflow-x:auto;background:#fff;border:1px solid #DDE4EB;border-radius:12px}
+#page-meet table{width:100%;min-width:1240px;table-layout:fixed;border-collapse:collapse;font-size:17px;font-variant-numeric:tabular-nums}
+#page-meet th,#page-meet td{height:auto;padding:11px 10px;border-bottom:1px solid #E3E8EE;white-space:nowrap;line-height:1.35}
+#page-meet th{font-size:14px;font-weight:500;color:#4A5A6B;background:#EEF2F6;vertical-align:bottom}
+#page-meet tbody tr:last-child td{border-bottom:0}
+#page-meet .mt-g{border-left:1px solid #E3E8EE}
 #page-meet .mt-r{text-align:right}
-#page-meet td.mt-thm{white-space:normal}
+#page-meet .mt-c{text-align:center}
+#page-meet .mt-b{font-weight:700}
+#page-meet .mt-dim{color:#5C6B7D}
+#page-meet .mt-red{color:#B42318;font-weight:700}
+#page-meet td.mt-wrap{white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
+#page-meet .mt-hd{margin:0 0 8px;font-size:18px;font-weight:700;color:#1a2a3a;display:flex;align-items:center;gap:10px}
+#page-meet .mt-pill{padding:3px 12px;border-radius:14px}
+#page-meet .mt-add{font-size:13px;color:#8A4B00;background:#FFF1DB;padding:1px 6px;border-radius:8px}
+#page-meet .mt-num{font-size:14px;color:#4A5A6B;font-weight:400}
+#page-meet .mt-thbox{background:#fff;border:1px solid #DDE4EB;border-radius:12px;padding:14px 16px;margin-bottom:16px;display:flex;flex-direction:column;gap:10px}
+#page-meet .mt-th{font:inherit;font-size:16px;min-height:44px;padding:6px 14px;border-radius:22px;border:1px solid #CFD8E1;background:#fff;color:#1B2A3A;cursor:pointer}
+#page-meet .mt-th span{font-size:14px;color:#4A5A6B}
+#page-meet .mt-th.on{background:#0B5E53;border-color:#0B5E53;color:#fff}
+#page-meet .mt-th.on span{color:#fff}
+#page-meet .mt-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;font-size:16px;margin-bottom:16px}
+#page-meet .mt-bar label{display:flex;align-items:center;gap:8px;min-height:44px;color:#1a2a3a;cursor:pointer}
+#page-meet .mt-bar input{width:20px;height:20px}
+#page-meet .mt-sort{margin-left:auto;display:flex;align-items:center;gap:8px}
+#page-meet .mt-seg{display:flex;border:1px solid #CFD8E1;border-radius:10px;overflow:hidden;background:#fff}
+#page-meet .mt-so{font:inherit;min-height:44px;padding:6px 18px;border:0;border-left:1px solid #CFD8E1;background:#fff;color:#1B2A3A;cursor:pointer}
+#page-meet .mt-so:first-child{border-left:0}
+#page-meet .mt-so.on{background:#1B3350;color:#fff;font-weight:700}
 .gr-th{cursor:pointer;white-space:nowrap}
 .gr-name{color:#185fa5;text-decoration:underline;cursor:pointer}
 .gr-tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:10px;border:1px solid #d5dce4;color:#56687c;font-size:12px;font-weight:600;white-space:nowrap}
@@ -990,6 +1013,12 @@ var MT_BIO={'제약':1,'생물공학':1,'생명과학도구및서비스':1,'건�
 var MT_NEW=false;
 // 표: MT_MK = 시장 표기
 var MT_MK={'코스피':'P','코스닥':'D'};
+// 정렬: slope = 현재 선 기울기가 큰 순(기본), val = 그날 거래대금이 큰 순, vol = 그날 거래량이 큰 순 (값이 없는 날짜는 순위가 작은 순). 신규 · 중복 묶음 안에서 정렬한다.
+var MT_SORT='slope';
+// 칸 폭(%) — 신규 표와 중복 표가 같은 폭을 써서 세로로 줄이 맞는다
+var MT_W=[14,8,3,13.5,4,3.5,6,6.5,5.5,4.5,4.5,6,5.5,3,3,4.5,4.5];
+// 테마 단추에 적는 이름: 괄호 설명을 뺀다 (표 안의 테마 이름은 그대로)
+function mtShort(n){ n=String(n||''); if(n==='보안주(물리)') return '보안'; return n.replace(/\s*\([^)]*\)/g,'').trim()||n; }
 async function loadMeet(date){
   var r; try{ r=await jcApi('/api/admin?view=meet'+(date?'&date='+encodeURIComponent(date):'')); }catch(e){ r=null; }
   MT=(r&&r.dates)?r:null; paintMeet();
@@ -999,6 +1028,14 @@ function paintMeet(){
   if(!MT||!MT.dates.length){ box.innerHTML='<div class="card"><div class="mempty">'+TR_NONE+'</div></div>'; return; }
   var all=(MT.rows||[]).slice();
   all.sort(function(a,b){ return (b.slopeCur||0)-(a.slopeCur||0); });   // 현재 선 기울기가 큰 순
+  if(MT_SORT!=='slope'){                                   // 거래대금 · 거래량: 그날의 실제 값이 큰 순. 그 날짜에 값이 없으면 순위가 작은 순. 값이 없는 줄은 맨 아래, 같으면 기울기 순 그대로.
+    var sk=MT_SORT, rk=MT_SORT+'Rank', hasV=all.some(function(r){ return r[sk]!=null; });
+    all=all.map(function(r,i){ return [r,i]; }).sort(function(x,y){
+      var a=hasV?x[0][sk]:x[0][rk], b=hasV?y[0][sk]:y[0][rk];
+      if(a==null&&b==null) return x[1]-y[1]; if(a==null) return 1; if(b==null) return -1;
+      return (hasV?b-a:a-b)||(x[1]-y[1]);
+    }).map(function(x){ return x[0]; });
+  }
   var nVol=all.filter(function(r){ return r.volTop===true; }).length, nVal=all.filter(function(r){ return r.valTop===true; }).length;
   // 테마: meet.py 가 줄마다 붙여 둔 themes([{r:순위, n:이름}], 순위 순) 가운데 순위가 MT_N 안인 것만 쓴다. 없으면 업종(sector).
   var TH=(MT.theme&&MT.theme.list)?MT.theme.list.slice().sort(function(a,b){ return (a.rank||0)-(b.rank||0); }):[];
@@ -1017,56 +1054,54 @@ function paintMeet(){
   if(MT_VAL) rows=rows.filter(function(r){ return r.valTop===true; });
   if(MT_THONLY) rows=rows.filter(function(r){ return rowTh(r).length>0; });
   if(nSel) rows=rows.filter(function(r){ return rowTh(r).some(function(t){ return MT_SEL[t.n]; }); });
-  var lab='display:inline-flex;align-items:center;gap:8px;font-size:15px;font-weight:600;color:#2f4257;cursor:pointer;';
   var n0=function(v){ return v==null?'—':Number(v).toLocaleString('ko-KR',{maximumFractionDigits:0}); };
   var f=function(v,d){ return v==null?'—':Number(v).toLocaleString('ko-KR',{minimumFractionDigits:d,maximumFractionDigits:d}); };
   var h='<div class="card"><div class="card-title">마지막 갱신 '+esc(MT.updatedAt||'—')+'</div>'
     +'<div class="sbar"><select id="mtDate">'+MT.dates.map(function(d){return '<option value="'+esc(d)+'"'+(d===MT.date?' selected':'')+'>'+esc(trDay(d))+'</option>';}).join('')+'</select></div></div>';
-  h+='<div class="card"><div class="mfilter" style="align-items:center">'
-    +'<label style="'+lab+'"><input type="checkbox" id="mtVol"'+(MT_VOL?' checked':'')+' style="width:18px;height:18px"> 거래량 상위</label>'
-    +'<span class="tr-note" style="margin-top:0">전체 '+all.length+'개 중 '+nVol+'개</span>'
-    +'<label style="'+lab+'margin-left:16px"><input type="checkbox" id="mtVal"'+(MT_VAL?' checked':'')+' style="width:18px;height:18px"> 거래대금 상위</label>'
-    +'<span class="tr-note" style="margin-top:0">전체 '+all.length+'개 중 '+nVal+'개</span>'
-    +'<label style="'+lab+'margin-left:16px"><input type="checkbox" id="mtThOnly"'+(MT_THONLY?' checked':'')+' style="width:18px;height:18px"> 테마에 든 종목만</label>'
-    +'<span class="tr-note" style="margin-top:0">전체 '+all.length+'개 중 '+nTh+'개</span>'
-    +'<label style="'+lab+'margin-left:16px"><input type="checkbox" id="mtNew"'+(MT_NEW?' checked':'')+' style="width:18px;height:18px"> 신규만</label>'
-    +'<span class="tr-note" style="margin-top:0">전체 '+all.length+'개 중 '+nNew+'개</span></div>';
   if(TH.length){
-    h+='<div class="mfilter" style="align-items:center"><span style="font-size:15px;font-weight:700;color:#2f4257">지금 도는 테마</span>'
-      +'<span class="tr-note" style="margin-top:0">갱신 '+esc(trDay(MT.theme.date||''))+'</span>'
-      +'<label style="'+lab+'margin-left:16px;cursor:default">테마 상위 <input type="number" id="mtN" min="1" max="'+TH.length+'" value="'+MT_N+'" style="width:72px;height:34px;border:1px solid #d5dce4;border-radius:8px;padding:0 8px;font-size:15px"> 개</label></div>'
-      +'<div class="mfilter">'+MT_TOP.map(function(t,i){
-        var on=!!MT_SEL[t.name];
-        return '<button type="button" class="mt-th" data-i="'+i+'" style="border:1px solid '+(on?'#185fa5':'#d5dce4')+';background:'+(on?'#185fa5':'#fff')+';color:'+(on?'#fff':'#2f4257')+';border-radius:8px;padding:8px 13px;font-size:17.5px;cursor:pointer">'
-          +esc(t.rank)+'. '+esc(t.name)+' · 30일 '+n0(t.n30)+'건'+(t.cap?' 이상':'')+' · '+Object.keys(thCnt[t.name]||{}).length+'종목</button>';
-      }).join('')+'</div>';
+    h+='<div class="mt-thbox"><div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;font-size:15px;color:#4A5A6B">'
+      +'<strong style="color:#1B2A3A;font-size:16px">지금 도는 테마</strong>'
+      +'<label style="display:flex;align-items:center;gap:6px">상위 <input type="number" id="mtN" min="1" max="'+TH.length+'" value="'+MT_N+'" style="font:inherit;width:64px;min-height:40px;padding:4px 8px;border:1px solid #CFD8E1;border-radius:8px;box-sizing:border-box"> 개</label>'
+      +'<span>갱신 '+esc(trDay(MT.theme.date||''))+'</span></div>'
+      +'<div style="display:flex;flex-wrap:wrap;gap:8px">'+MT_TOP.map(function(t,i){
+        return '<button type="button" class="mt-th'+(MT_SEL[t.name]?' on':'')+'" data-i="'+i+'" title="'+esc(t.name)+'"><b>'+esc(t.rank)+' '+esc(mtShort(t.name))+'</b> <span>'
+          +n0(t.n30)+(t.cap?'+':'')+' · '+Object.keys(thCnt[t.name]||{}).length+'종목</span></button>';
+      }).join('')+'</div></div>';
   }
+  var chk=function(id,on,t,n){ return '<label><input type="checkbox" id="'+id+'"'+(on?' checked':'')+'>'+t+' <span class="mt-num">'+n+'</span></label>'; };
+  var sob=function(k,t){ return '<button type="button" class="mt-so'+(MT_SORT===k?' on':'')+'" data-k="'+k+'">'+t+'</button>'; };
+  h+='<div class="mt-bar">'+chk('mtNew',MT_NEW,'신규만',nNew)+chk('mtVal',MT_VAL,'거래대금 상위',nVal)+chk('mtVol',MT_VOL,'거래량 상위',nVol)+chk('mtThOnly',MT_THONLY,'테마에 든 종목만',nTh)
+    +'<div class="mt-sort"><span style="font-size:15px;color:#4A5A6B">정렬</span><div class="mt-seg">'+sob('slope','기울기')+sob('val','거래대금')+sob('vol','거래량')+'</div></div></div>';
   h+='<div class="card-title"><span>'+esc(trDay(MT.date))+'</span></div>';
-  if(!rows.length) h+='<div class="mempty">'+TR_NONE+'</div>';
+  if(!rows.length) h+='<div class="card"><div class="mempty">'+TR_NONE+'</div></div>';
   else{
-    var rNew=rows.filter(function(r){ return !isDup(r); }), rDup=rows.filter(isDup);   // 신규를 위에, 중복을 아래에 (묶음 안은 현재 선 기울기가 큰 순 그대로)
-    var sep=function(t){ return '<tr><td colspan="17" style="background:#f1f4f8;font-weight:700;color:#1b3a5c">'+t+'</td></tr>'; };
+    var rNew=rows.filter(function(r){ return !isDup(r); }), rDup=rows.filter(isDup);   // 신규를 위에, 중복을 아래에 (묶음 안은 고른 정렬 그대로)
+    var nStk=function(a){ var o={}; a.forEach(function(r){ o[r.code]=1; }); return Object.keys(o).length; };
     var line=function(r){
       var ts=rowTh(r), tcell=ts.length?ts.slice(0,3).map(function(t){ return t.a>0?'<b>'+esc(t.n)+'</b>':esc(t.n); }).join(', ')+(ts.length>3?' +'+(ts.length-3):'')   // 굵게 = 그 테마 블로그 글에 나온 종목
-        :(r.sector?'<span style="color:#9aa7b4">'+esc(MT_BIO[r.sector]?'바이오':r.sector)+'</span>':'—');
-      return '<tr><td><span class="mt-name" data-code="'+esc(r.code)+'" data-tf="'+esc(r.tf)+'" style="color:#185fa5;text-decoration:underline;cursor:pointer">'+esc(r.name)+'</span></td>'
-        +'<td>'+(r.streak==null?'—':(isDup(r)?esc(r.streak)+(r.tfNew?' <span style="font-size:14px;color:#56687c">· 봉 추가</span>':''):'신규'))+'</td><td title="'+esc(r.market)+'">'+esc(MT_MK[r.market]||r.market)+'</td>'
-        +'<td class="mt-thm">'+tcell+'</td>'
-        +'<td>'+esc(MT_TF[r.tf]||r.tf)+'</td><td>'+esc((r['with']||[]).map(function(t){return MT_TF[t]||t;}).join(', '))+'</td>'
-        +'<td class="mt-r">'+n0(r.close)+'</td><td class="mt-r">'+n0(r.target)+'</td><td class="mt-r">'+f(r.remainPct,2)+'</td>'
-        +'<td class="mt-r">'+f(r.slopeCur,2)+'</td><td class="mt-r">'+f(r.slopePast,2)+'</td><td class="mt-r">'+n0(r.risk)+'</td><td class="mt-r">'+f(r.riskPct,2)+'</td>'
-        +'<td class="mt-r">'+(r.down==null?'—':esc(r.down))+'</td><td class="mt-r">'+(r.up==null?'—':esc(r.up))+'</td>'
-        +'<td class="mt-r">'+(r.volRank==null?'—':esc(r.volRank))+'</td><td class="mt-r">'+(r.valRank==null?'—':esc(r.valRank))+'</td></tr>';
+        :(r.sector?'<span class="mt-dim">'+esc(MT_BIO[r.sector]?'바이오':r.sector)+'</span>':'—');
+      return '<tr><td class="mt-wrap"><span class="mt-name" data-code="'+esc(r.code)+'" data-tf="'+esc(r.tf)+'" style="color:#185fa5;text-decoration:underline;cursor:pointer">'+esc(r.name)+'</span></td>'
+        +'<td>'+(r.streak==null?'—':(isDup(r)?'<b>'+esc(r.streak)+'</b>일째'+(r.tfNew?' <span class="mt-add">봉 추가</span>':''):'<span style="color:#0B5E53">신규</span>'))+'</td>'
+        +'<td class="mt-c" title="'+esc(r.market)+'">'+esc(MT_MK[r.market]||r.market)+'</td>'
+        +'<td class="mt-wrap">'+tcell+'</td>'
+        +'<td class="mt-c">'+esc(MT_TF[r.tf]||r.tf)+'</td><td class="mt-c mt-dim">'+esc((r['with']||[]).map(function(t){return MT_TF[t]||t;}).join(', '))+'</td>'
+        +'<td class="mt-r mt-g">'+n0(r.close)+'</td><td class="mt-r">'+n0(r.target)+'</td><td class="mt-r mt-b">'+f(r.remainPct,2)+'</td>'
+        +'<td class="mt-r mt-g mt-b">'+f(r.slopeCur,2)+'</td><td class="mt-r mt-dim">'+f(r.slopePast,2)+'</td>'
+        +'<td class="mt-r mt-g">'+n0(r.risk)+'</td><td class="mt-r'+(r.riskPct!=null&&r.riskPct<5?' mt-red':'')+'">'+f(r.riskPct,2)+'</td>'
+        +'<td class="mt-r mt-g">'+(r.down==null?'—':esc(r.down))+'</td><td class="mt-r">'+(r.up==null?'—':esc(r.up))+'</td>'
+        +'<td class="mt-r mt-g">'+(r.valRank==null?'—':esc(r.valRank))+'</td><td class="mt-r">'+(r.volRank==null?'—':esc(r.volRank))+'</td></tr>';
     };
-    // 칸 이름: [보이는 이름(\n = 줄 바꿈), 원래 이름(줄였을 때만 — 마우스를 올리면 보인다), 숫자 칸인가(오른쪽 맞춤)]
-    // 종목 · 테마 / 업종 말고는 내용에 맞는 폭만 쓴다(mt-n). 남는 폭은 그 두 칸이 3 : 7 로 나눠 갖고(mt-w1 · mt-w2), 테마 / 업종 칸만 줄이 넘어간다.
-    var heads=[['종목'],['며칠째'],['시장'],['테마 / 업종'],['봉'],['함께','함께 통과한 봉'],['현재가','',1],['목표가','',1],['남은 %','',1],
-      ['현재\n기울기','현재 선 기울기(하루 %)',1],['과거\n기울기','과거 선 기울기(하루 %)',1],['위험선','',1],['위험선 %','위험선까지 %',1],
-      ['하향','하향 횟수',1],['상방','상방 횟수',1],['량\n순위','거래량 순위',1],['대금\n순위','거래대금 순위',1]];
-    h+='<div class="tr-wrap"><table><thead><tr>'+heads.map(function(c){ var cl=(c[2]?'mt-r ':'')+(c[0]==='종목'?'mt-w1':(c[0]==='테마 / 업종'?'mt-w2':'mt-n')); return '<th'+(cl?' class="'+cl+'"':'')+(c[1]?' title="'+esc(c[1])+'"':'')+'>'+esc(c[0]).replace('\n','<br>')+'</th>'; }).join('')+'</tr></thead><tbody>'
-    +sep('신규 '+rNew.length+'줄')+rNew.map(line).join('')+sep('중복 '+rDup.length+'줄')+rDup.map(line).join('')+'</tbody></table></div>';
+    // 칸 이름: [보이는 이름(\n = 줄 바꿈), 원래 이름(줄였을 때만 — 마우스를 올리면 보인다), 칸 모양]
+    var heads=[['종목'],['며칠째'],['시장','','mt-c'],['테마 / 업종'],['봉','','mt-c'],['함께','함께 통과한 봉','mt-c'],['현재가','','mt-r mt-g'],['목표가','','mt-r'],['남은 %','','mt-r'],
+      ['현재\n기울기','현재 선 기울기(하루 %)','mt-r mt-g'],['과거\n기울기','과거 선 기울기(하루 %)','mt-r'],['위험선','','mt-r mt-g'],['위험선 %','위험선까지 %','mt-r'],
+      ['하향','하향 횟수','mt-r mt-g'],['상방','상방 횟수','mt-r'],['대금\n순위','거래대금 순위','mt-r mt-g'],['량\n순위','거래량 순위','mt-r']];
+    var cols='<colgroup>'+MT_W.map(function(w){ return '<col style="width:'+w+'%">'; }).join('')+'</colgroup>';
+    var thead='<thead><tr>'+heads.map(function(c){ return '<th'+(c[2]?' class="'+c[2]+'"':'')+(c[1]?' title="'+esc(c[1])+'"':'')+'>'+esc(c[0]).replace('\n','<br>')+'</th>'; }).join('')+'</tr></thead>';
+    // 머리줄은 신규 표에만 넣는다. 신규 줄이 하나도 없을 때만 중복 표에 넣는다.
+    var tbl=function(a,hd){ return a.length?'<div class="mt-box" style="margin-bottom:18px"><table>'+cols+(hd?thead:'')+'<tbody>'+a.map(line).join('')+'</tbody></table></div>':'<div style="margin-bottom:18px"></div>'; };
+    h+='<div class="mt-hd"><span class="mt-pill" style="background:#D9F0EA;color:#0B5E53">신규</span>'+rNew.length+'줄 · '+nStk(rNew)+'종목</div>'+tbl(rNew,true)
+      +'<div class="mt-hd"><span class="mt-pill" style="background:#E8ECF1;color:#33475B">중복</span>'+rDup.length+'줄 · 어제도 목록에 있던 종목</div>'+tbl(rDup,!rNew.length);
   }
-  h+='</div>';
   box.innerHTML=h;
   if(window.fitTables) fitTables();
 }
@@ -1092,6 +1127,7 @@ document.addEventListener('click',function(e){
   var m=e.target.closest('.mt-name'); if(m) mtOpen(m.getAttribute('data-code'),m.getAttribute('data-tf'));
   var b=e.target.closest('.mt-th');      // 테마 단추: 누르면 그 테마 종목만, 다시 누르면 풀림. 여러 개면 그중 하나라도 든 종목.
   if(b){ var t=MT_TOP[+b.getAttribute('data-i')]; if(t){ if(MT_SEL[t.name]) delete MT_SEL[t.name]; else MT_SEL[t.name]=1; paintMeet(); } }
+  var so=e.target.closest('.mt-so'); if(so){ MT_SORT=so.getAttribute('data-k'); paintMeet(); }   // 정렬 단추
 });
 document.addEventListener('change',function(e){
   if(e.target&&e.target.id==='mtDate') loadMeet(e.target.value);

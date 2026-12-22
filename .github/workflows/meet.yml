@@ -24,6 +24,10 @@ on:
         description: '이미 쌓인 모든 날짜에 신규 · 중복(며칠째)만 다시 채움 (봉을 받지 않음)'
         type: boolean
         default: false
+      amt:
+        description: '이미 쌓인 모든 날짜의 줄에 그날 거래량 · 거래대금 값만 채움 (봉을 받지 않음)'
+        type: boolean
+        default: false
 
 concurrency:
   group: meet
@@ -50,4 +54,4 @@ jobs:
           LS_APP_KEY: ${{ secrets.LS_APP_KEY }}
           LS_APP_SECRET: ${{ secrets.LS_APP_SECRET }}
           MEET_DATE: ${{ inputs.date }}
-        run: python meet.py --date "$MEET_DATE" ${{ inputs.redo && '--redo' || '' }} ${{ inputs.tag && '--tag' || '' }} ${{ inputs.streak && '--streak' || '' }}
+        run: python meet.py --date "$MEET_DATE" ${{ inputs.redo && '--redo' || '' }} ${{ inputs.tag && '--tag' || '' }} ${{ inputs.streak && '--streak' || '' }} ${{ inputs.amt && '--amt' || '' }}

@@ -9,6 +9,7 @@ JOIN-CHART 녹색선 만남 — 평일 저녁 9시 20분, GitHub Actions(meet.ym
   python meet.py --dry 파일.json     Firestore 대신 파일에 쌓는다 (시험용)
   python meet.py --tag              이미 쌓인 날짜 것(--date 가 없으면 가장 최근)에 테마 · 업종만 다시 붙인다 (봉을 받지 않고 다른 값은 그대로)
   python meet.py --streak           이미 쌓인 모든 날짜에 신규 · 중복(streak)만 다시 채운다 (봉을 받지 않고 다른 값은 그대로. 지난 날짜를 다시 쌓은 뒤에도 돌린다)
+  python meet.py --amt              이미 쌓인 모든 날짜의 줄에 그날 거래량(vol) · 거래대금(val)만 채운다 (야후 일봉. 봉을 받지 않고 다른 값은 그대로)
 
 무엇을 찾는가
   화면의 두 녹색선(진한 선 · 흐린 선)이 모두 위로 향하고, 그 끝인 상승 목표가까지 아직 많이 남은 종목.
@@ -27,7 +28,7 @@ JOIN-CHART 녹색선 만남 — 평일 저녁 9시 20분, GitHub Actions(meet.ym
   기울기(하루 %) = 봉당 기울기 ÷ 그 선의 시작 가격 × 100 × 하루 봉 수 (60분봉 = 최근 20거래일의 하루 봉 수 가운데값, 일봉 1, 주봉 1/5)
   위험선(dn_target)과 현재가가 위험선보다 몇 % 위인지,
   지난 20거래일의 2일선 하향 신호 횟수 · 상향 모양 횟수 (m2down.py 의 signal_days · shape_days 그대로, 네이버 일봉),
-  거래량 상위인지 · 거래대금 상위인지와 시장 안에서의 각 순위.
+  거래량 상위인지 · 거래대금 상위인지와 시장 안에서의 각 순위, 그날 거래량(vol, 주) · 거래대금(val, 원) — 화면의 정렬 단추가 쓴다.
 
 대상 (이 메뉴만): 그날 거래량 상위(코스피 100 + 코스닥 100)와 거래대금 상위(코스피 100 + 코스닥 100)를 합친 종목 전부.
     빼는 종목은 green.py 의 keep() 그대로. 당일은 네이버 시가총액 목록의 거래량 · 거래대금 칸, 지난 날짜는 야후 일봉의 거래량 · 종가 × 거래량.
@@ -437,7 +438,8 @@ def calc_stock(S, it, bars3, day, week_of, counts):
             for k in done: c[tf][k] += 1
         if v:
             v.update({'code': it['code'], 'name': it['name'], 'market': it['market'], 'tf': tf,
-                      'volTop': bool(it.get('volTop')), 'valTop': bool(it.get('valTop')), 'volRank': it.get('volRank'), 'valRank': it.get('valRank')})
+                      'volTop': bool(it.get('volTop')), 'valTop': bool(it.get('valTop')), 'volRank': it.get('volRank'), 'valRank': it.get('valRank'),
+                      'vol': it.get('vol'), 'val': it.get('val')})                # 그날 거래량(주) · 거래대금(원) — 화면 정렬용
             got.append(v)
     for v in got: v['with'] = [o['tf'] for o in got if o is not v]
     return got
@@ -461,6 +463,28 @@ def main():
             st.put('meet_days', d, doc)
             print(f"{d} " + streak_line(c), flush=True)
             prev = doc; pd = d
+        st.close()
+        return
+
+    if "--amt" in a:                                      # 이미 쌓인 모든 날짜의 줄에 그날 거래량(vol) · 거래대금(val)만 채운다 (야후 일봉: 거래량, 종가 × 거래량)
+        st = T.FileStore(dry) if dry else T.FireStore()
+        for d in sorted(st.all('meet_meta').get('dates', {}).get('list', [])):
+            doc = get_day(st, d)
+            if not doc: continue
+            rows = doc.get('rows') or []
+            mk = {r.get('code'): r.get('market') for r in rows}
+            codes = sorted(mk)
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                got = dict(zip(codes, ex.map(lambda c: yahoo_day(c + T.suffix(mk[c]), d), codes)))
+            for r in rows:
+                v = got.get(r.get('code'))
+                ok = isinstance(v, tuple)
+                r['vol'] = v[0] if ok else None
+                r['val'] = v[0] * v[1] if (ok and v[1]) else None
+            nv = sum(1 for r in rows if r['vol'] is not None); na = sum(1 for r in rows if r['val'] is not None)
+            doc.setdefault('counts', {})['amtFill'] = {'src': '야후', 'rows': len(rows), 'vol': nv, 'val': na}
+            st.put('meet_days', d, doc)
+            print(f"{d} 거래량 · 거래대금 채우기: 줄 {len(rows)} / 거래량 있음 {nv} / 거래대금 있음 {na}", flush=True)
         st.close()
         return
 
