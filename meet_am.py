@@ -12,6 +12,7 @@ JOIN-CHART 녹색선 만남 · 아침 받기 — 평일 09:15(한국), GitHub Ac
   python meet_am.py --fill          09:15 에 받지 못한 날, 그날 안에 나중에 채운다: 종목마다 네이버 1분봉에서 09:15:00 의 가격을 잡고, 테마 등락률은 LS 로 구한다(환경변수 LS_APP_KEY, LS_APP_SECRET).
                                     진짜 저장분이 이미 있으면 건드리지 않는다. 종목만 채워 둔 저장분이면 테마만 더한다
   python meet_am.py --fill --probe  저장하지 않고 LS 응답 모양과 테마 3개만 찍어 본다
+  python meet_am.py --show          읽기만: 가장 최근 날짜 저장분의 테마 등락률 건수와 위 · 아래 10개를 찍는다
   python meet_am.py --dry 파일.json  Firestore 대신 파일을 읽고 쓴다 (시험용)
 
 받는 것 (09:15:00 에 맞춰)
@@ -299,6 +300,16 @@ def main():
             print(f"{mdate} 에 묶인 시험 저장분을 지움")
         else:
             print(f"{mdate} 에 묶인 시험 저장분이 없음 — 아무것도 지우지 않음")
+        return
+
+    if "--show" in a:                                           # 읽기만: 저장분의 테마 등락률 건수와 위 · 아래 10개 (테마 이름만. 종목은 찍지 않는다)
+        if not old: print(f"{mdate} 에 묶인 아침 자료가 없음"); return
+        ts = [t for t in (old.get('themes') or []) if t.get('chg') is not None]
+        ts.sort(key=lambda t: -t['chg'])
+        print(f"{mdate} 아침 자료: 받은 시각 {old.get('fetchedAt')} / 테마 {len(old.get('themes') or [])}개 (등락률 있음 {len(ts)}) / 종목 {len(old.get('stocks') or {})}개 / {(old.get('counts') or {}).get('themeFill')}")
+        print("등락률 없음:", [(t.get('name'), t.get('of'), t.get('src')) for t in (old.get('themes') or []) if t.get('chg') is None])
+        for i, t in enumerate(ts[:10]): print(f"위 {i + 1}. {t['name']} {t['chg']:+.2f}% (종목 {t.get('n')}/{t.get('of')}, {t.get('src')})")
+        for t in ts[-10:]: print(f"아래. {t['name']} {t['chg']:+.2f}% (종목 {t.get('n')}/{t.get('of')}, {t.get('src')})")
         return
 
     if "--fill" in a:

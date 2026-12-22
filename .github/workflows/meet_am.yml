@@ -31,6 +31,10 @@ on:
         description: '09:15 에 받지 못한 날, 분봉의 09:15 값으로 나중에 채움 (종목 + 테마. 진짜 저장분이 있으면 건드리지 않음)'
         type: boolean
         default: false
+      show:
+        description: '읽기만: 저장분의 테마 등락률 건수와 위 · 아래 10개를 기록에 찍음'
+        type: boolean
+        default: false
       probe:
         description: '나중에 채우기를 저장 없이 시험만 (LS 응답 모양과 테마 3개)'
         type: boolean
@@ -69,11 +73,14 @@ jobs:
           IN_DELETE: ${{ inputs.delete }}
           IN_FILL: ${{ inputs.fill }}
           IN_PROBE: ${{ inputs.probe }}
+          IN_SHOW: ${{ inputs.show }}
         run: |
           if [ "$EVENT" = "schedule" ]; then
             ARGS="--wait"
           elif [ "$IN_DELETE" = "true" ]; then
             ARGS="--delete"
+          elif [ "$IN_SHOW" = "true" ]; then
+            ARGS="--show"
           elif [ "$IN_FILL" = "true" ]; then
             ARGS="--fill"
             if [ "$IN_PROBE" = "true" ]; then ARGS="$ARGS --probe"; fi
