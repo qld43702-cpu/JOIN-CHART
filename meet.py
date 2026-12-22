@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-JOIN-CHART 녹색선 만남 — 평일 저녁 9시 20분, GitHub Actions(meet.yml) 에서 실행 (green.py · m2down.py 저장이 끝난 뒤).
+JOIN-CHART 녹색선 만남 — 평일 밤, 그날 테마 갱신(theme.yml, 밤 9시)이 끝나면 GitHub Actions(meet.yml) 에서 이어서 실행 (green.py · m2down.py 저장도 끝난 뒤).
 관리자 화면 "녹색선 만남"이 읽는 자료를 쌓는다. 회원이 보는 사이트의 계산은 건드리지 않는다(읽어서 쓰기만 한다).
 
   python meet.py                    가장 최근에 끝난 거래일 것을 Firestore 에 쌓는다 (환경변수 FIREBASE_SERVICE_ACCOUNT_JSON, LS_APP_KEY, LS_APP_SECRET)
@@ -35,7 +35,7 @@ JOIN-CHART 녹색선 만남 — 평일 저녁 9시 20분, GitHub Actions(meet.ym
 봉: api/analyze.py 의 get_week_kr · get_day_kr · get_60m_kr 를 그대로 읽어 부른다(그 파일은 고치지 않음). 오늘 봉 덮어쓰기(t1102)는 하지 않는다(저녁에 돌아 봉이 끝난 뒤).
     주봉의 그 주 봉은 그 날짜까지의 일봉으로 만든다(지난 날짜를 쌓을 때 그 뒤 날짜가 섞이지 않게).
     LS 호출 한도(TR 마다 초당 1건) 때문에 종목을 하나씩 차례로 받는다.
-테마 · 업종 (이 메뉴만): 통과한 줄마다 가장 최근 주간 테마(theme.py 가 쌓은 theme_weeks)에서 그 종목이 든 테마를 순위 순으로 붙이고(themes — 테마의 종목은 네이버 테마 구성, a = 블로그 글에 나온 횟수),
+테마 · 업종 (이 메뉴만): 통과한 줄마다 가장 최근 테마 갱신본(theme.py 가 매일 밤 쌓는 theme_weeks. 그날 갱신이 실패했으면 앞 날짜 것)에서 그 종목이 든 테마를 순위 순으로 붙이고(themes — 테마의 종목은 네이버 테마 구성, a = 블로그 글에 나온 횟수),
     네이버 업종 이름(sector)도 같이 붙인다. 화면이 "테마 상위 N개" 숫자에 따라 테마를 보이고, 그 안에 든 테마가 없으면 업종을 보인다.
     그날 쓴 테마 순위표는 문서의 theme 에 같이 쌓는다. 테마 · 업종을 못 받아도 나머지는 그대로 쌓는다.
 신규 · 중복 (이 메뉴만): 그날 목록을 바로 앞에 쌓인 날짜의 목록과 비교해 줄마다 streak 를 넣는다(비교 단위 = 종목).
@@ -361,7 +361,8 @@ def attach(doc, st):
     except Exception: sec = {}
     by = {}; lst = []
     for t in ((th or {}).get('themes') or []):
-        lst.append({'name': t.get('name'), 'rank': t.get('rank'), 'n30': t.get('n30'), 'n7': t.get('n7'), 'cap': bool(t.get('cap'))})
+        lst.append({'name': t.get('name'), 'rank': t.get('rank'), 'n30': t.get('n30'), 'n7': t.get('n7'), 'cap': bool(t.get('cap')),
+                    'new': bool(t.get('new'))})            # new = 그 테마 갱신본의 앞 갱신본에 없던 테마 (화면의 "새" 표시)
         for s in t.get('stocks') or []:                    # a = 그 테마 블로그 글(제목·요약)에 이 종목이 나온 글 수 (화면에서 0보다 크면 굵게)
             by.setdefault(s.get('code'), []).append({'r': t.get('rank'), 'n': t.get('name'), 'a': s.get('n') or 0})
     rows = doc.get('rows') or []

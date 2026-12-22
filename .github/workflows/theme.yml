@@ -1,11 +1,12 @@
-name: 주간 테마 쌓기
+name: 테마 쌓기
 
 # 관리자 화면 "녹색선 만남"에 붙일 테마 순위와 테마별 종목. 결과는 Firestore 에만 쌓고 저장소에는 아무것도 남기지 않는다.
 # 공개 주소만 읽는다(네이버 테마 이름·구성 · 네이버 블로그 검색). 열쇠는 쓰지 않는다.
+# 이 실행이 끝나면(성공이든 실패든) "녹색선 만남 쌓기"(meet.yml)가 이어서 돈다. 이름을 바꾸면 meet.yml 의 workflow_run 도 같이 바꾼다.
 on:
   schedule:
-    # 한국시간 일요일 오전 7시 (UTC 토요일 22:00). 실패하면 지난주 것이 그대로 쓰인다.
-    - cron: '0 22 * * 6'
+    # 한국시간 매일 밤 9시 (UTC 12:00), 주말 포함. 실패하면 앞 날짜 것이 그대로 쓰인다.
+    - cron: '0 12 * * *'
   workflow_dispatch:   # 수동 실행 버튼
     inputs:
       probe:
@@ -13,8 +14,9 @@ on:
         type: string
         default: ''
 
+# 테마 갱신과 녹색선 만남은 한 줄로 세운다(같은 묶음) — 테마 갱신이 도는 동안 녹색선 만남이 시작되지 않게.
 concurrency:
-  group: theme
+  group: theme-meet
   cancel-in-progress: false
 
 jobs:
@@ -33,7 +35,7 @@ jobs:
       - name: 라이브러리 설치
         run: pip install -q firebase-admin requests
 
-      - name: 주간 테마 쌓기
+      - name: 테마 쌓기
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
           THEME_PROBE: ${{ inputs.probe }}
