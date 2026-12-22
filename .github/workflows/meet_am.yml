@@ -27,6 +27,10 @@ on:
         description: '가장 최근 날짜의 시험 저장분만 지움 (받지 않음)'
         type: boolean
         default: false
+      fill:
+        description: '09:15 에 받지 못한 날, 분봉의 09:15 값으로 나중에 채움 (종목만. 진짜 저장분이 있으면 건드리지 않음)'
+        type: boolean
+        default: false
 
 # 실행이 겹치지 않게 한 줄로 세운다 (뒤의 것은 앞의 것이 끝난 뒤 "이미 있음"으로 건너뜀)
 concurrency:
@@ -57,11 +61,14 @@ jobs:
           IN_REDO: ${{ inputs.redo }}
           IN_TEST: ${{ inputs.test }}
           IN_DELETE: ${{ inputs.delete }}
+          IN_FILL: ${{ inputs.fill }}
         run: |
           if [ "$EVENT" = "schedule" ]; then
             ARGS="--wait"
           elif [ "$IN_DELETE" = "true" ]; then
             ARGS="--delete"
+          elif [ "$IN_FILL" = "true" ]; then
+            ARGS="--fill"
           else
             ARGS=""
             if [ "$IN_WAIT" = "true" ]; then ARGS="$ARGS --wait"; fi
