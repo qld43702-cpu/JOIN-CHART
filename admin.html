@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1797907055 -->
+<!-- BUILD:1797911632 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -1020,7 +1020,8 @@ document.addEventListener('change',function(e){
 var MT=null, MT_TF={'60':'60분','D':'일','W':'주'}, MT_TRK={'60':'10','D':'60','W':''}, MT_T=null, MT_VOL=false, MT_VAL=false;
 // 테마: MT_N = "테마 상위 N개"(단추 줄과 종목의 테마 표시가 이 숫자를 따른다), MT_SEL = 누른 테마 단추들, MT_THONLY = 테마에 든 종목만, MT_TOP = 지금 단추 줄에 있는 테마들
 var MT_N=15, MT_SEL={}, MT_THONLY=false, MT_TOP=[];
-// 아침 자료가 있는 날짜의 단추 줄: 아침 등락률 순으로 위에서 MT_N 개만 보이고 나머지는 접어 둔다. MT_MORE = 나머지를 펼쳤는가(날짜를 바꾸면 접힌다), MT_ASC = 낮은 순(오름 순)으로 보는가(기본은 높은 순)
+// 단추 줄: 글 수 순위 상위 MT_N 개를 뽑는다(아침 자료가 있어도 뽑는 기준은 같다). 아침 자료가 있는 날짜는 그 안에서 아침 등락률 순으로 나열하고, 나머지(이 목록에 종목이 있는 테마)는 접어 둔다.
+// MT_MORE = 나머지를 펼쳤는가(날짜를 바꾸면 접힌다), MT_ASC = 낮은 순(오름 순)으로 보는가(기본은 높은 순)
 var MT_MORE=false, MT_ASC=false;
 // 업종 묶기(표시만): 네이버 업종 가운데 아래 이름은 "바이오" 하나로 보인다. 저장된 sector 값은 그대로다.
 var MT_BIO={'제약':1,'생물공학':1,'생명과학도구및서비스':1,'건강관리장비와용품':1,'건강관리기술':1,'건강관리업체및서비스':1};
@@ -1051,21 +1052,21 @@ function paintMeet(){
   var nVol=all.filter(function(r){ return r.volTop===true; }).length, nVal=all.filter(function(r){ return r.valTop===true; }).length;
   // 테마: meet.py 가 줄마다 붙여 둔 themes([{r:순위, n:이름}], 순위 순) 가운데 순위가 MT_N 안인 것만 "테마 / 업종" 칸에 쓴다. 없으면 업종(sector).
   var TH=(MT.theme&&MT.theme.list)?MT.theme.list.slice().sort(function(a,b){ return (a.rank||0)-(b.rank||0); }):[];
-  // "테마 / 업종" 칸에 쓰는 테마: 아침 자료가 있으면 단추 줄의 위에서 MT_N 개(amTop — 지금 고른 순서로 센다), 없으면 글 수 순위가 MT_N 안인 것
-  var amTop={}, nRest=0, nCand=0;
-  var rowTh=function(r){ return (r.themes||[]).filter(function(t){ return AM?amTop[t.n]:t.r<=MT_N; }); };
-  // 단추 줄: 아침 자료가 있으면 이 목록에 종목이 1개 이상 있는 테마를 모두(글 수 순위 · "상위 N개"로 자르지 않는다) 아침 등락률이 높은 순으로, 없으면 글 수 순위 상위 MT_N 개.
+  var nRest=0, nTop=0;
+  var rowTh=function(r){ return (r.themes||[]).filter(function(t){ return t.r<=MT_N; }); };
+  // 단추 줄: 글 수 순위 상위 MT_N 개. 아침 자료가 있으면 그 안에서만 아침 등락률 순으로 나열하고, 나머지(이 목록에 종목이 1개 이상 있는 테마)는 펼쳤을 때 그 아래에 따로 등락률 순으로 나열한다.
   var selTh=AM?function(r){ return r.themes||[]; }:rowTh;   // 단추가 가리키는 테마 범위 (단추를 눌러 거를 때도 이 범위로 본다)
   var thCnt={};                                            // 테마마다 이 목록에서 통과한 종목 수 (같은 종목의 여러 봉은 한 번)
   all.forEach(function(r){ selTh(r).forEach(function(t){ (thCnt[t.n]=thCnt[t.n]||{})[r.code]=1; }); });
+  MT_TOP=TH.filter(function(t){ return t.rank<=MT_N; });  // 뽑힌 테마: 글 수 순위 상위 MT_N 개
+  nTop=MT_TOP.length;
   if(AM){
-    var cand=TH.filter(function(t){ return thCnt[t.name]; }).sort(function(a,b){     // 등락률이 없는 테마는 어느 순서에서든 맨 뒤
-      var x=amTh[a.name], y=amTh[b.name]; if(x==null&&y==null) return (a.rank||0)-(b.rank||0); if(x==null) return 1; if(y==null) return -1; return (MT_ASC?x-y:y-x)||((a.rank||0)-(b.rank||0)); });
-    cand.slice(0,MT_N).forEach(function(t){ amTop[t.name]=1; });
-    nCand=cand.length; nRest=Math.max(0,cand.length-MT_N);
-    MT_TOP=MT_MORE?cand:cand.slice(0,MT_N);              // 보이는 단추들 (접혀 있으면 위에서 MT_N 개)
+    var byAm=function(a,b){                                // 아침 등락률 순. 등락률이 없는 테마(이 목록에 종목이 없는 테마)는 어느 순서에서든 맨 뒤
+      var x=amTh[a.name], y=amTh[b.name]; if(x==null&&y==null) return (a.rank||0)-(b.rank||0); if(x==null) return 1; if(y==null) return -1; return (MT_ASC?x-y:y-x)||((a.rank||0)-(b.rank||0)); };
+    var rest=TH.filter(function(t){ return t.rank>MT_N&&thCnt[t.name]; }).sort(byAm);
+    nRest=rest.length;
+    MT_TOP=MT_TOP.sort(byAm).concat(MT_MORE?rest:[]);     // 보이는 단추들: 뽑힌 테마(앞의 nTop 개) + 펼쳤으면 나머지
   }
-  else MT_TOP=TH.filter(function(t){ return t.rank<=MT_N; });
   Object.keys(MT_SEL).forEach(function(k){ if(!MT_TOP.some(function(t){ return t.name===k; })) delete MT_SEL[k]; });
   var nSel=Object.keys(MT_SEL).length;
   var sortBy=(AM&&nSel)?'am':((MT_SORT==='am'&&!AM)?'slope':MT_SORT);   // 지금 쓰는 정렬
@@ -1099,16 +1100,21 @@ function paintMeet(){
       +'<strong style="color:#1B2A3A;font-size:16px">지금 도는 테마</strong>'
       +(AM?'<span class="mt-seg"><button type="button" class="mt-od'+(MT_ASC?'':' on')+'" data-a="0" title="아침 등락률이 높은 순">내림 순</button><button type="button" class="mt-od'+(MT_ASC?' on':'')+'" data-a="1" title="아침 등락률이 낮은 순">오름 순</button></span>':'')
       +'<span>'+(AM?'09:15 기준 (받은 시각 '+esc(amHm)+')'+(AM.test?' · 시험 저장분':''):'아침 자료 없음 · 글 수 순')+'</span>'
-      +'<label style="display:flex;align-items:center;gap:6px">상위 <input type="number" id="mtN" min="1" max="'+(AM?Math.max(1,nCand):TH.length)+'" value="'+MT_N+'" style="font:inherit;width:64px;min-height:40px;padding:4px 8px;border:1px solid #CFD8E1;border-radius:8px;box-sizing:border-box"> 개</label>'
+      +'<label style="display:flex;align-items:center;gap:6px">상위 <input type="number" id="mtN" min="1" max="'+TH.length+'" value="'+MT_N+'" style="font:inherit;width:64px;min-height:40px;padding:4px 8px;border:1px solid #CFD8E1;border-radius:8px;box-sizing:border-box"> 개</label>'
       +'<span>갱신 '+esc(trDay(MT.theme.date||''))+'</span></div>'
-      +'<div style="display:flex;flex-wrap:wrap;gap:8px">'+MT_TOP.map(function(t,i){
+      ;
+    var thBtn=function(t,i){
         var nw=t['new']?' <span class="mt-add">새</span>':'', cnt=Object.keys(thCnt[t.name]||{}).length, posts='30일 글 '+n0(t.n30)+'건'+(t.cap?' 이상':'');
         if(AM) return '<button type="button" class="mt-th'+(MT_SEL[t.name]?' on':'')+'" data-i="'+i+'" title="'+esc(t.name+' · '+posts+' · 글 수 순위 '+t.rank)+'"><b>'+(i+1)+' '+esc(mtShort(t.name))+'</b>'+nw
           +' <span>'+(amTh[t.name]==null?'—':pct(amTh[t.name],'%'))+' · '+cnt+'종목</span></button>';
         return '<button type="button" class="mt-th'+(MT_SEL[t.name]?' on':'')+'" data-i="'+i+'" title="'+esc(t.name)+'"><b>'+esc(t.rank)+' '+esc(mtShort(t.name))+'</b>'+nw+' <span>'
           +n0(t.n30)+(t.cap?'+':'')+' · '+cnt+'종목</span></button>';
-      }).join('')
-      +(AM&&nRest?'<button type="button" class="mt-more">나머지 '+nRest+'개 '+(MT_MORE?'접기':'보기')+'</button>':'')+'</div></div>';
+      };
+    h+='<div style="display:flex;flex-wrap:wrap;gap:8px">'+MT_TOP.slice(0,nTop).map(thBtn).join('')
+      +(AM&&nRest?'<button type="button" class="mt-more">나머지 '+nRest+'개 '+(MT_MORE?'접기':'보기')+'</button>':'')+'</div>'
+      +(MT_TOP.length>nTop?'<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;padding-top:12px;border-top:1px dashed #CFD8E1">'   // 나머지: 뽑힌 테마와 섞지 않고 아래에 따로
+        +MT_TOP.slice(nTop).map(function(t,k){ return thBtn(t,nTop+k); }).join('')+'</div>':'')
+      +'</div>';
   }
   var chk=function(id,on,t,n){ return '<label><input type="checkbox" id="'+id+'"'+(on?' checked':'')+'>'+t+' <span class="mt-num">'+n+'</span></label>'; };
   var sob=function(k,t){ return '<button type="button" class="mt-so'+(sortBy===k?' on':'')+'" data-k="'+k+'"'+(k==='am'&&!AM?' disabled title="아침 자료 없음"':'')+'>'+t+'</button>'; };
