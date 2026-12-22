@@ -1,7 +1,7 @@
 name: 녹색선 만남 아침 받기
 
 # 관리자 화면 "녹색선 만남"의 테마 단추 줄(아침 등락률 순)과 "아침 %" 칸용. 결과는 Firestore 에만 쌓고 저장소에는 아무것도 남기지 않는다.
-# 공개 주소만 읽는다(네이버 테마 목록 · 네이버 종목 목록). 열쇠는 쓰지 않는다.
+# 평소 실행은 공개 주소만 읽는다(네이버 테마 목록 · 네이버 종목 목록). 나중에 채우기(fill)만 LS 열쇠를 쓴다.
 # GitHub 예약 실행은 늦게 도는 일이 있어서 일찍 두 번 걸어 두고, 스크립트가 09:15:00(한국)까지 기다렸다가 받는다.
 # 늦게 돌면 도는 즉시 받고(실제로 받은 시각을 저장), 그날 것이 이미 있으면 건너뛴다.
 on:
@@ -28,7 +28,11 @@ on:
         type: boolean
         default: false
       fill:
-        description: '09:15 에 받지 못한 날, 분봉의 09:15 값으로 나중에 채움 (종목만. 진짜 저장분이 있으면 건드리지 않음)'
+        description: '09:15 에 받지 못한 날, 분봉의 09:15 값으로 나중에 채움 (종목 + 테마. 진짜 저장분이 있으면 건드리지 않음)'
+        type: boolean
+        default: false
+      probe:
+        description: '나중에 채우기를 저장 없이 시험만 (LS 응답 모양과 테마 3개)'
         type: boolean
         default: false
 
@@ -40,7 +44,7 @@ concurrency:
 jobs:
   meet_am:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - name: 코드 가져오기
         uses: actions/checkout@v4
@@ -56,12 +60,15 @@ jobs:
       - name: 녹색선 만남 아침 받기
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          LS_APP_KEY: ${{ secrets.LS_APP_KEY }}        # 나중에 채우기(fill)의 테마 등락률에만 쓴다
+          LS_APP_SECRET: ${{ secrets.LS_APP_SECRET }}
           EVENT: ${{ github.event_name }}
           IN_WAIT: ${{ inputs.wait }}
           IN_REDO: ${{ inputs.redo }}
           IN_TEST: ${{ inputs.test }}
           IN_DELETE: ${{ inputs.delete }}
           IN_FILL: ${{ inputs.fill }}
+          IN_PROBE: ${{ inputs.probe }}
         run: |
           if [ "$EVENT" = "schedule" ]; then
             ARGS="--wait"
@@ -69,6 +76,7 @@ jobs:
             ARGS="--delete"
           elif [ "$IN_FILL" = "true" ]; then
             ARGS="--fill"
+            if [ "$IN_PROBE" = "true" ]; then ARGS="$ARGS --probe"; fi
           else
             ARGS=""
             if [ "$IN_WAIT" = "true" ]; then ARGS="$ARGS --wait"; fi
