@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1797905502 -->
+<!-- BUILD:1797906154 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -150,6 +150,10 @@ th.c-memo,td.c-memo{width:100%}
 #page-meet .mt-box{overflow-x:auto;background:#fff;border:1px solid #DDE4EB;border-radius:12px}
 #page-meet table{width:100%;min-width:1240px;table-layout:fixed;border-collapse:collapse;font-size:17px;font-variant-numeric:tabular-nums}
 #page-meet th,#page-meet td{height:auto;padding:11px 10px;border-bottom:1px solid #E3E8EE;white-space:nowrap;line-height:1.35}
+#page-meet .mt-head{position:sticky;top:0;z-index:5;overflow:hidden;background:#EEF2F6;border:1px solid #DDE4EB;border-bottom:1px solid #CFD8E1;border-radius:12px 12px 0 0;margin-bottom:12px}
+#page-meet .mt-head th{border-bottom:0}
+/* .content 는 overflow:auto 라 스크롤 상자로 잡혀서(실제로는 창이 스크롤된다) 그 안의 머리줄이 화면에 붙지 않는다. 이 메뉴가 떠 있을 때만 푼다. */
+.content:has(#page-meet.on){overflow:visible}
 #page-meet th{font-size:14px;font-weight:500;color:#4A5A6B;background:#EEF2F6;vertical-align:bottom}
 #page-meet tbody tr:last-child td{border-bottom:0}
 #page-meet .mt-g{border-left:1px solid #E3E8EE}
@@ -1097,10 +1101,12 @@ function paintMeet(){
       ['하향','하향 횟수','mt-r mt-g'],['상방','상방 횟수','mt-r'],['대금\n순위','거래대금 순위','mt-r mt-g'],['량\n순위','거래량 순위','mt-r']];
     var cols='<colgroup>'+MT_W.map(function(w){ return '<col style="width:'+w+'%">'; }).join('')+'</colgroup>';
     var thead='<thead><tr>'+heads.map(function(c){ return '<th'+(c[2]?' class="'+c[2]+'"':'')+(c[1]?' title="'+esc(c[1])+'"':'')+'>'+esc(c[0]).replace('\n','<br>')+'</th>'; }).join('')+'</tr></thead>';
-    // 머리줄은 신규 표에만 넣는다. 신규 줄이 하나도 없을 때만 중복 표에 넣는다.
-    var tbl=function(a,hd){ return a.length?'<div class="mt-box" style="margin-bottom:18px"><table>'+cols+(hd?thead:'')+'<tbody>'+a.map(line).join('')+'</tbody></table></div>':'<div style="margin-bottom:18px"></div>'; };
-    h+='<div class="mt-hd"><span class="mt-pill" style="background:#D9F0EA;color:#0B5E53">신규</span>'+rNew.length+'줄 · '+nStk(rNew)+'종목</div>'+tbl(rNew,true)
-      +'<div class="mt-hd"><span class="mt-pill" style="background:#E8ECF1;color:#33475B">중복</span>'+rDup.length+'줄 · 어제도 목록에 있던 종목</div>'+tbl(rDup,!rNew.length);
+    // 머리줄은 두 표 밖에 따로 하나만 두고 화면 위쪽에 붙인다(.mt-head — 표 상자는 가로 스크롤 상자라 그 안의 머리줄은 화면에 붙지 않는다). 두 표는 머리줄 없이 같은 칸 폭을 쓴다.
+    // 좁은 창에서 표 상자를 가로로 밀면 머리줄과 다른 표도 같이 움직인다(아래 scroll 듣기).
+    h+='<div class="mt-head"><table>'+cols+thead+'</table></div>';
+    var tbl=function(a){ return a.length?'<div class="mt-box" style="margin-bottom:18px"><table>'+cols+'<tbody>'+a.map(line).join('')+'</tbody></table></div>':'<div style="margin-bottom:18px"></div>'; };
+    h+='<div class="mt-hd"><span class="mt-pill" style="background:#D9F0EA;color:#0B5E53">신규</span>'+rNew.length+'줄 · '+nStk(rNew)+'종목</div>'+tbl(rNew)
+      +'<div class="mt-hd"><span class="mt-pill" style="background:#E8ECF1;color:#33475B">중복</span>'+rDup.length+'줄 · 어제도 목록에 있던 종목</div>'+tbl(rDup);
   }
   box.innerHTML=h;
   if(window.fitTables) fitTables();
@@ -1129,6 +1135,12 @@ document.addEventListener('click',function(e){
   if(b){ var t=MT_TOP[+b.getAttribute('data-i')]; if(t){ if(MT_SEL[t.name]) delete MT_SEL[t.name]; else MT_SEL[t.name]=1; paintMeet(); } }
   var so=e.target.closest('.mt-so'); if(so){ MT_SORT=so.getAttribute('data-k'); paintMeet(); }   // 정렬 단추
 });
+// 표 상자를 가로로 밀면 머리줄과 다른 표 상자도 같은 만큼 움직인다(칸이 어긋나지 않게). scroll 은 위로 올라오지 않아 잡는 단계에서 듣는다.
+document.addEventListener('scroll',function(e){
+  var t=e.target; if(!t||!t.classList||!t.classList.contains('mt-box')) return;
+  var x=t.scrollLeft, a=document.querySelectorAll('#page-meet .mt-box,#page-meet .mt-head');
+  for(var i=0;i<a.length;i++) if(a[i]!==t&&a[i].scrollLeft!==x) a[i].scrollLeft=x;
+},true);
 document.addEventListener('change',function(e){
   if(e.target&&e.target.id==='mtDate') loadMeet(e.target.value);
   if(e.target&&e.target.id==='mtVol'){ MT_VOL=e.target.checked; paintMeet(); }
