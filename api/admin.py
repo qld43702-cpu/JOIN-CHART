@@ -1,10 +1,7 @@
 # ============================================================
 #  회원 관리 — 관리자(users/{uid}.role == "admin") 전용
 #  GET  /api/admin                       → 가입자 목록
-#  GET  /api/admin?view=track            → 추적 리포트 자료 (track.py 가 Firestore 에 쌓은 것)
 #  GET  /api/admin?view=green&date=YYYYMMDD → 녹색선 아래 종목 (green.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
-#  GET  /api/admin?view=m2down&date=YYYYMMDD → 2일선 하향 조건 (일봉) (m2down.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
-#  GET  /api/admin?view=m2up&date=YYYYMMDD → 상향 모양 (일봉) (m2down.py 가 같은 실행에서 Firestore 에 쌓은 것. date 없으면 가장 최근)
 #  GET  /api/admin?view=meet&date=YYYYMMDD → 녹색선 만남 (meet.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
 #  POST /api/admin {uid, action}          action: approve(승인 30일) / extend(연장 +30일) / suspend(정지) / unsuspend(해제)
 #  POST /api/admin {uid, action:'memo', memo}        회원 메모 저장 (입금자명 등)
@@ -46,18 +43,6 @@ def _log_rows(u):
     for r in out: r.pop('_at')
     return out[:LOG_SHOW]
 
-def _track():
-    """추적 리포트 (track.py 가 쌓은 자료를 읽기만 한다). 건마다 날짜별 봉(days)·공방선(xpoints)은 빼고 보낸다."""
-    db=_auth.db()
-    m=db.collection('track_meta').document('state').get()
-    meta=m.to_dict() if m.exists else {}
-    picks=[]
-    for s in db.collection('track_picks').stream():
-        p=s.to_dict(); p.pop('days',None); p.pop('xpoints',None); picks.append(p)
-    weekly=[s.to_dict() for s in db.collection('track_weekly').stream()]
-    weekly.sort(key=lambda w:str(w.get('week') or ''),reverse=True)   # 최근 주부터
-    return {'updatedAt':meta.get('updatedAt') or '','lastDate':meta.get('lastDate') or '','picks':picks,'weekly':weekly}
-
 def _green(date):
     """녹색선 아래 종목 (green.py 가 쌓은 자료를 읽기만 한다). date 가 없거나 쌓인 날짜가 아니면 가장 최근 날짜.
     prevCodes = 바로 앞 날짜에 기본 조건으로 목록에 있던 종목코드 (앞 날짜가 없으면 None)."""
@@ -79,23 +64,22 @@ def _green(date):
         out['prevCodes']=[r.get('code') for r in ((p.to_dict() or {}).get('rows') or []) if r.get('base')] if p.exists else []
     return out
 
-def _m2down(date, pre='m2down'):
-    """2일선 하향 조건 (일봉) (m2down.py 가 쌓은 자료를 읽기만 한다). date 가 없거나 쌓인 날짜가 아니면 가장 최근 날짜. 저장된 값 그대로."""
-    db=_auth.db()
+def _meet(date):
+    """녹색선 만남 (meet.py 가 쌓은 자료를 읽기만 한다). date 가 없거나 쌓인 날짜가 아니면 가장 최근 날짜. 저장된 값 그대로."""
+    db=_auth.db(); pre='meet'
     m=db.collection(pre+'_meta').document('state').get()
     meta=m.to_dict() if m.exists else {}
     d=db.collection(pre+'_meta').document('dates').get()
     dates=sorted((d.to_dict() or {}).get('list') or []) if d.exists else []
-    out={'updatedAt':meta.get('updatedAt') or '','dates':dates[::-1],'date':'','greenSaved':None,'counts':{},'rows':[]}
+    out={'updatedAt':meta.get('updatedAt') or '','dates':dates[::-1],'date':'','counts':{},'rows':[]}
     if not dates: return out
     if date not in dates: date=dates[-1]
     s=db.collection(pre+'_days').document(date).get()
     doc=s.to_dict() if s.exists else {}
-    out.update({'date':date,'greenSaved':doc.get('greenSaved'),'trackSaved':doc.get('trackSaved'),'counts':doc.get('counts') or {},'rows':doc.get('rows') or [],'dayUpdatedAt':doc.get('updatedAt') or ''})
-    if pre=='meet':
-        out['theme']=doc.get('theme')                      # 그날 붙인 테마 순위표 (meet.py 가 같이 쌓은 것)
-        a=db.collection('meet_am').document(date).get()    # 그 목록에 묶인 아침 자료 (meet_am.py 가 다음 거래일 09:15 에 쌓은 것. 없으면 None)
-        out['am']=a.to_dict() if a.exists else None
+    out.update({'date':date,'counts':doc.get('counts') or {},'rows':doc.get('rows') or [],'dayUpdatedAt':doc.get('updatedAt') or ''})
+    out['theme']=doc.get('theme')                          # 그날 붙인 테마 순위표 (meet.py 가 같이 쌓은 것)
+    a=db.collection('meet_am').document(date).get()        # 그 목록에 묶인 아침 자료 (meet_am.py 가 다음 거래일 09:15 에 쌓은 것. 없으면 None)
+    out['am']=a.to_dict() if a.exists else None
     return out
 
 class handler(BaseHTTPRequestHandler):
@@ -103,11 +87,8 @@ class handler(BaseHTTPRequestHandler):
         try:
             if not is_admin(self.headers): return _auth.send_json(self,403,{'error':'forbidden'})
             q=parse_qs(urlparse(self.path).query); view=(q.get('view') or [''])[0]
-            if view=='track': return _auth.send_json(self,200,_track())
             if view=='green': return _auth.send_json(self,200,_green((q.get('date') or [''])[0]))
-            if view=='m2down': return _auth.send_json(self,200,_m2down((q.get('date') or [''])[0]))
-            if view=='m2up': return _auth.send_json(self,200,_m2down((q.get('date') or [''])[0],'m2up'))
-            if view=='meet': return _auth.send_json(self,200,_m2down((q.get('date') or [''])[0],'meet'))
+            if view=='meet': return _auth.send_json(self,200,_meet((q.get('date') or [''])[0]))
             rows=[]; n=_auth.now(); today=n.astimezone(_auth._KST).date()
             for s in _auth.db().collection('users').stream():
                 u=s.to_dict(); exp=u.get('expiresAt')

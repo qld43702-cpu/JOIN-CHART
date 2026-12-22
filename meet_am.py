@@ -16,7 +16,7 @@ JOIN-CHART 녹색선 만남 · 아침 받기 — 평일 09:15(한국), GitHub Ac
 
 받는 것 (09:15:00 에 맞춰)
   종목: 가장 최근 "녹색선 만남" 저장분(전 거래일 저녁 목록)에 든 종목들의 그 시각 현재가 · 전일 대비 등락률 · 그때까지의 거래대금(원)
-        (네이버 시가총액 목록 — morning.py 의 naver_now 그대로).
+        (네이버 시가총액 목록 — track.py 의 naver_now).
   테마 등락률: 따로 받지 않고 위 종목 값으로 구한다(theme_rates) — 테마마다, 그 테마로 묶인 목록 종목들(그 목록의 줄에 붙어 있는 themes)의 등락률 평균.
         목록 종목이 하나뿐인 테마는 그 종목의 등락률. 값이 있는 목록 종목이 하나도 없는 테마는 넣지 않는다. 네이버의 테마 전체 등락률은 쓰지 않는다.
 저장(Firestore): meet_am/{녹색선 만남 저장분 날짜 YYYYMMDD} — 그 목록에 묶어 쌓는다. meet_am_meta/state 에 마지막 실행.
@@ -35,7 +35,6 @@ import datetime as _dt
 from concurrent.futures import ThreadPoolExecutor
 
 import track as T
-import morning as MO
 
 _KST = T._KST
 SLOT = "0915"
@@ -179,7 +178,7 @@ def main():
     if mdate >= today and not test:
         print(f"가장 최근 저장분({mdate})이 오늘 것이라 아침 자료가 아님 — 저장하지 않고 끝냄"); return
 
-    try: lists = {mk: MO.naver_now(mk) for mk in ("코스피", "코스닥")}
+    try: lists = {mk: T.naver_now(mk) for mk in ("코스피", "코스닥")}
     except RuntimeError as e: raise SystemExit(f"{e} — 저장하지 않고 끝냄")
     done = _dt.datetime.now(_KST)
     ldate = collections.Counter(x['ldate'] for mk in lists for x in lists[mk] if x['ldate']).most_common(1)[0][0]

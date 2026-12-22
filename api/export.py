@@ -1,19 +1,13 @@
 # ============================================================
 #  분석 자료 내보내기 — 읽기 전용. 관리자 로그인 대신 열쇠(환경변수 EXPORT_TOKEN)로만 연다.
-#  GET /api/export?kind=track|green|morning|m2down|m2up|meet|theme&from=YYYY-MM-DD&to=YYYY-MM-DD
+#  GET /api/export?kind=green|meet|theme&from=YYYY-MM-DD&to=YYYY-MM-DD
 #      요청 헤더 X-Export-Token 이 EXPORT_TOKEN 과 같을 때만 응답. 다르거나 없으면 403. EXPORT_TOKEN 이 비어 있으면 항상 403.
 #      from / to 는 빼도 된다(뺀 쪽은 끝까지). 하루만 받으려면 from = to. 날짜는 YYYYMMDD 로 적어도 된다.
 #      &list=1          → 그 기간에 자료가 있는 날짜 목록만 (무거우면 이 목록으로 하루씩 나눠 받는다)
-#      &part=daily      → (track) 건·날짜별 자료만      &part=weekly → (track) 주간 리포트만
 #  읽는 곳은 아래뿐이다. users 등 다른 모음은 읽지 않는다. 쓰기·삭제는 없다(GET 만 받는다).
-#      track   : track_picks(뽑은 날이 기간 안인 건. 저장된 항목 전부 — 일자별 봉 days·공방선 xpoints 포함)
-#                track_days(날짜가 기간 안인 날의 비교군 줄과 지수 값), track_weekly(전부)
 #      green   : green_days(날짜가 기간 안인 문서 전부)
-#      morning : morning_days(날짜가 기간 안인 문서 전부 — 수집 시각 0910 / 1400 각각)
-#      m2down  : m2down_days(날짜가 기간 안인 문서 전부)
-#      m2up    : m2up_days(날짜가 기간 안인 문서 전부)
 #      meet    : meet_days(날짜가 기간 안인 문서 전부)
-#      theme   : theme_weeks(날짜가 기간 안인 문서 전부 — theme.py 가 쌓은 주간 테마)
+#      theme   : theme_weeks(날짜가 기간 안인 문서 전부 — theme.py 가 쌓은 테마 갱신본)
 #  환경변수: EXPORT_TOKEN, FIREBASE_SERVICE_ACCOUNT_JSON
 # ============================================================
 import os, sys, re, json, hmac
@@ -21,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-KINDS=('track','green','morning','m2down','m2up','meet','theme')
+KINDS=('green','meet','theme')
 _DAY=re.compile(r'^(\d{4})-?(\d{2})-?(\d{2})$')
 
 def _allowed(headers):
@@ -52,42 +46,9 @@ def _range(db, coll, field, lo, hi, only=None):
     if only: q=q.select(only)
     return [s.to_dict() or {} for s in q.stream()]
 
-def _track(db, lo, hi, part, lst):
-    if lst:
-        d=set(x.get('pickDate') for x in _range(db,'track_picks','pickDate',lo,hi,['pickDate']))
-        d|=set(x.get('date') for x in _range(db,'track_days','date',lo,hi,['date']))
-        return {'dates':sorted(x for x in d if x)}
-    out={}
-    if part in ('','daily'):
-        picks=_range(db,'track_picks','pickDate',lo,hi)
-        picks.sort(key=lambda p:str(p.get('id') or ''))
-        days=[]
-        for dd in sorted(_range(db,'track_days','date',lo,hi),key=lambda x:str(x.get('date') or '')):
-            rows=dd.get('rows') or []
-            roles={}
-            for r in rows: roles[r.get('role') or '']=roles.get(r.get('role') or '',0)+1
-            days.append({'date':dd.get('date'),'ctrlDone':dd.get('ctrlDone'),'ctrlBuy':dd.get('ctrlBuy'),'ctrlEnd':dd.get('ctrlEnd'),
-                         'kospiRet':dd.get('kospiRet'),'kosdaqRet':dd.get('kosdaqRet'),'roles':roles,
-                         'ctrl':[r for r in rows if r.get('role')=='ctrl']})     # 비교군 줄만
-        out['picks']=picks; out['days']=days
-    if part in ('','weekly'):
-        wk=[s.to_dict() or {} for s in db.collection('track_weekly').stream()]
-        wk.sort(key=lambda w:str(w.get('week') or ''))
-        out['weekly']=wk
-    return out
-
 def _green(db, lo, hi, lst, coll='green_days'):
     if lst: return {'dates':sorted(x.get('date') for x in _range(db,coll,'date',lo,hi,['date']) if x.get('date'))}
     return {'days':sorted(_range(db,coll,'date',lo,hi),key=lambda x:str(x.get('date') or ''))}
-
-def _morning(db, lo, hi, lst):
-    if lst:
-        return {'dates':sorted(set(x.get('date') for x in _range(db,'morning_days','date',lo,hi,['date']) if x.get('date')))}
-    docs=_range(db,'morning_days','date',lo,hi)
-    for d in docs:
-        if not d.get('slot'): d['slot']='0910'          # 수집 시각이 생기기 전에 쌓인 문서 = 09:10
-    docs.sort(key=lambda x:(str(x.get('date') or ''),str(x.get('slot') or '')))
-    return {'days':docs}
 
 # ===== 점검용(임시) — LS 조회 TR 을 그대로 불러 응답을 돌려준다. 조회 TR 만(주문 경로 없음), 저장·기록 없음 =====
 #  GET /api/export?kind=lsprobe   요청 헤더 X-Probe = JSON
@@ -140,43 +101,24 @@ def _lsprobe(headers):
     else: out['out']=(first or {}).get(tr+'OutBlock'); out['last_out']=last.get(tr+'OutBlock'); out['rows']=rows
     return 200,out
 
-# ===== 백업용(임시) — 관리자 메뉴 정리(2026-12-22) 전에 지울 모음을 통째로 받아 둔다. 아래 모음만, 읽기만. 정리가 끝나면 지운다 =====
-#  GET /api/export?kind=raw&coll=모음            → 문서 이름 목록
-#  GET /api/export?kind=raw&coll=모음&id=문서이름  → 그 문서 전부
-_RAW=('track_days','track_meta','track_picks','track_weekly','morning_days','morning_meta','m2down_days','m2down_meta','m2up_days','m2up_meta')
-def _raw(db, coll, did):
-    if coll not in _RAW: return 400,{'error':'coll'}
-    if not did: return 200,{'coll':coll,'ids':sorted(s.id for s in db.collection(coll).select([]).stream())}
-    s=db.collection(coll).document(did).get()
-    return 200,{'coll':coll,'id':did,'exists':s.exists,'doc':s.to_dict() if s.exists else None}
-
 class handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             if not _allowed(self.headers): return _send(self,403,{'error':'forbidden'})
             q=parse_qs(urlparse(self.path).query)
             g=lambda k:(q.get(k) or [''])[0]
-            kind=g('kind'); part=g('part'); lst=g('list')=='1'
+            kind=g('kind'); lst=g('list')=='1'
             if kind=='lsprobe':
                 st,body=_lsprobe(self.headers)
-                return _send(self,st,body)
-            if kind=='raw':
-                import _auth
-                st,body=_raw(_auth.db(),g('coll'),g('id'))
                 return _send(self,st,body)
             lo=_day(g('from'),'00000000'); hi=_day(g('to'),'99999999')
             if kind not in KINDS: return _send(self,400,{'error':'kind'})
             if lo is None or hi is None or lo>hi: return _send(self,400,{'error':'date'})
-            if part not in ('','daily','weekly'): return _send(self,400,{'error':'part'})
             import _auth
             db=_auth.db()
-            if kind=='track': body=_track(db,lo,hi,part,lst)
-            elif kind=='green': body=_green(db,lo,hi,lst)
-            elif kind=='m2down': body=_green(db,lo,hi,lst,'m2down_days')
-            elif kind=='m2up': body=_green(db,lo,hi,lst,'m2up_days')
+            if kind=='green': body=_green(db,lo,hi,lst)
             elif kind=='meet': body=_green(db,lo,hi,lst,'meet_days')
-            elif kind=='theme': body=_green(db,lo,hi,lst,'theme_weeks')
-            else: body=_morning(db,lo,hi,lst)
+            else: body=_green(db,lo,hi,lst,'theme_weeks')
             out={'kind':kind,'from':lo,'to':hi}; out.update(body)
             _send(self,200,out)
         except Exception:

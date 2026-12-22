@@ -38,7 +38,6 @@ import datetime as _dt
 from concurrent.futures import ThreadPoolExecutor
 
 import track as T
-import morning as MO
 
 _KST = T._KST
 DAYS = 30             # 순위를 매기는 기간 (오늘까지)
@@ -257,7 +256,7 @@ def run(a):
     if nomem > len(nos) * 0.05: raise SystemExit(f"네이버 테마 구성을 받지 못한 테마 {nomem}개 — 저장하지 않고 끝냄")
     allnames = set()
     for mk in ("코스피", "코스닥"):
-        lst = MO.naver_now(mk); CALLS['naver'] += len(lst) // 100 + 1
+        lst = T.naver_now(mk); CALLS['naver'] += len(lst) // 100 + 1
         allnames |= {x['name'].strip() for x in lst if x.get('name')}
     for g in groups:
         g['stocks'] = {}

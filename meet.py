@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-JOIN-CHART 녹색선 만남 — 평일 밤, 그날 테마 갱신(theme.yml, 밤 9시)이 끝나면 GitHub Actions(meet.yml) 에서 이어서 실행 (green.py · m2down.py 저장도 끝난 뒤).
+JOIN-CHART 녹색선 만남 — 평일 밤, 그날 테마 갱신(theme.yml, 밤 9시)이 끝나면 GitHub Actions(meet.yml) 에서 이어서 실행 (green.py 저장도 끝난 뒤).
 관리자 화면 "녹색선 만남"이 읽는 자료를 쌓는다. 회원이 보는 사이트의 계산은 건드리지 않는다(읽어서 쓰기만 한다).
 
   python meet.py                    가장 최근에 끝난 거래일 것을 Firestore 에 쌓는다 (환경변수 FIREBASE_SERVICE_ACCOUNT_JSON, LS_APP_KEY, LS_APP_SECRET)
@@ -29,7 +29,7 @@ JOIN-CHART 녹색선 만남 — 평일 밤, 그날 테마 갱신(theme.yml, 밤 
   기울기(하루 %) = 봉당 기울기 ÷ 그 선의 시작 가격 × 100 × 하루 봉 수 (60분봉 = 최근 20거래일의 하루 봉 수 가운데값, 일봉 1, 주봉 1/5)
   위험선(dn_target)과 현재가가 위험선보다 몇 % 위인지,
   2일선 하향 신호 횟수(down) · 상향 모양 횟수(up) — 지난 40거래일 안에서, 신호 봉의 2일선 값이 기준 가격(그 목록 날짜의 일봉 종가)의 위아래 10% 안인 것만 센다
-  (신호 정의는 m2down.py 의 signal_days · shape_days 그대로, 네이버 일봉. 60분봉 · 일봉 · 주봉 어느 줄이든 일봉으로 센다),
+  (신호 정의는 아래 signal_days · shape_days — 지운 메뉴 "2일선 하향 조건" · "상향 모양"이 쓰던 것 그대로, 네이버 일봉. 60분봉 · 일봉 · 주봉 어느 줄이든 일봉으로 센다),
   거래량 상위인지 · 거래대금 상위인지와 시장 안에서의 각 순위, 그날 거래량(vol, 주) · 거래대금(val, 원) — 화면의 정렬 단추가 쓴다.
 
 대상 (이 메뉴만): 그날 거래량 상위(코스피 100 + 코스닥 100)와 거래대금 상위(코스피 100 + 코스닥 100)를 합친 종목 전부.
@@ -53,8 +53,6 @@ from concurrent.futures import ThreadPoolExecutor
 
 import track as T
 import green as G
-import m2down as M
-import morning as MO
 
 PCT = 0.30            # 목표가까지 남은 폭
 SIGDAYS = 40          # 신호 횟수를 세는 거래일 수
@@ -228,7 +226,7 @@ def yahoo_day(ticker, day):
 def targets(day):
     """그날 거래량 상위(코스피 100 + 코스닥 100)와 거래대금 상위(코스피 100 + 코스닥 100)를 합친 종목.
     종목마다 volRank · valRank(시장 안 순위), volTop · valTop(상위 100 안인가). 돌려주는 값: (대상, 날짜, 당일 계산인가)"""
-    lists = {mk: MO.naver_now(mk) for mk in ("코스피", "코스닥")}
+    lists = {mk: T.naver_now(mk) for mk in ("코스피", "코스닥")}
     ldate = collections.Counter(x['ldate'] for mk in lists for x in lists[mk] if x['ldate']).most_common(1)[0][0]
     live = day is None or day == ldate
     if day is None: day = ldate
@@ -311,17 +309,56 @@ def meet_one(raw, blk, bpd):
                   'mainAt': at(mi), 'mainPrice': round(mp, 2), 'pastAt': at(a), 'pastPrice': round(pp, 2)}
 
 
+# ───────────── 2일선 신호 (일봉) — 관리자 메뉴 "2일선 하향 조건 (일봉)" · "상향 모양 (일봉)"을 지우면서(2026-12-22) 그 수집 스크립트(m2down.py)에서 옮겨 온 것. 정의는 그대로 ─────────────
+def signal_days(bars, day, n):
+    """하향 신호: m2[i] = (c[i] + c[i-1]) / 2 일 때, h[i] >= h[i-1] 이고 m2[i] < m2[i-1] 인 봉.
+    일봉 → (그날 종가, 그날을 포함한 최근 n 거래일 안의 신호 봉 날짜들). 그날 봉이 없으면 None"""
+    b = [x for x in (bars or []) if x['d'] <= day]
+    if len(b) < 3 or b[-1]['d'] != day: return None
+    m2 = [None] + [(b[i]['c'] + b[i - 1]['c']) / 2 for i in range(1, len(b))]
+    hits = [b[i]['d'] for i in range(max(2, len(b) - n), len(b)) if b[i]['h'] >= b[i - 1]['h'] and m2[i] < m2[i - 1]]
+    return float(b[-1]['c']), hits
+
+
+def shape_days(bars, day, n):
+    """상향 모양: m2[s] > m2[s-1] 이고 l[s] < l[s-1] 이고, 앞 봉이 그 앞 봉의 고가와 저가 안에 들어 있다
+    (h[s-1] <= h[s-2] 이고 l[s-1] >= l[s-2]. 고가와 저가가 둘 다 같은 경우는 제외).
+    일봉 → 그날을 포함한 최근 n 거래일 안의 모양 봉 날짜들"""
+    b = [x for x in (bars or []) if x['d'] <= day]
+    if len(b) < 3 or b[-1]['d'] != day: return []
+    m2 = [None] + [(b[i]['c'] + b[i - 1]['c']) / 2 for i in range(1, len(b))]
+    def inside(p, q):                      # 앞 봉 p 가 그 앞 봉 q 의 고가와 저가 안에 들어 있다 (고가·저가가 둘 다 같은 경우는 제외)
+        return p['h'] <= q['h'] and p['l'] >= q['l'] and not (p['h'] == q['h'] and p['l'] == q['l'])
+    return [b[i]['d'] for i in range(max(2, len(b) - n), len(b))
+            if m2[i] > m2[i - 1] and b[i]['l'] < b[i - 1]['l'] and inside(b[i - 1], b[i - 2])]
+
+
+def naver_day(code, day):
+    """네이버 일봉. day 까지의 봉만(90일치). 못 받으면 None"""
+    d0 = (_dt.datetime.strptime(day, "%Y%m%d") - _dt.timedelta(days=90)).strftime("%Y%m%d")
+    d2 = (_dt.datetime.strptime(day, "%Y%m%d") + _dt.timedelta(days=1)).strftime("%Y%m%d")
+    j = T._get_json(f"https://api.stock.naver.com/chart/domestic/item/{code}/day?startDateTime={d0}0000&endDateTime={d2}0000")
+    if not isinstance(j, list): return None
+    out = []
+    for k in j:
+        try:
+            if not isinstance(k, dict) or not k.get('localDate') or k['localDate'] > day: continue
+            out.append({'d': k['localDate'], 'o': float(k['openPrice']), 'h': float(k['highPrice']), 'l': float(k['lowPrice']), 'c': float(k['closePrice'])})
+        except Exception: continue
+    out.sort(key=lambda x: x['d'])
+    return out or None
+
+
 def sig_counts(d1, day):
     """네이버 일봉 → (하향 신호 횟수, 상향 모양 횟수). 지난 SIGDAYS 거래일 안에서, 신호 봉의 2일선 값이 그 날짜 종가의 위아래 SIGPCT 안인 것만.
-    신호 봉을 고르는 것은 m2down.py 의 signal_days · shape_days 그대로(이 실행 안에서만 기간을 SIGDAYS 로 본다. 그 파일은 그대로). 그날 봉이 없으면 (None, None)"""
-    M.WINDOW = SIGDAYS
-    sg = M.signal_days(d1, day) if d1 else None
+    신호 봉은 signal_days · shape_days 가 고른다. 그날 봉이 없으면 (None, None)"""
+    sg = signal_days(d1, day, SIGDAYS) if d1 else None
     if not sg: return None, None
     ref = sg[0]
     b = [x for x in d1 if x['d'] <= day]
     m2 = {b[i]['d']: (b[i]['c'] + b[i - 1]['c']) / 2 for i in range(1, len(b))}
     near = lambda ds: sum(1 for d in ds if ref > 0 and abs(m2[d] / ref - 1) <= SIGPCT)
-    return near(sg[1]), near(M.shape_days(d1, day))
+    return near(sg[1]), near(shape_days(d1, day, SIGDAYS))
 
 
 def bars_per_day(h1):
@@ -518,12 +555,12 @@ def main():
             rows = doc.get('rows') or []
             codes = sorted({r.get('code') for r in rows})
             with ThreadPoolExecutor(max_workers=4) as ex:
-                got = dict(zip(codes, ex.map(lambda c: M.naver_day(c, d), codes)))
+                got = dict(zip(codes, ex.map(lambda c: naver_day(c, d), codes)))
             for _ in range(3):                            # 못 받은 종목만 쉬었다가 다시 받는다
                 bad = [c for c in codes if not got[c]]
                 if not bad: break
                 time.sleep(5)
-                for c in bad: got[c] = M.naver_day(c, d)
+                for c in bad: got[c] = naver_day(c, d)
             cnt = {c: sig_counts(got[c], d) for c in codes}
             if any(cnt[c][0] is None for c in codes):     # 하나라도 못 세면 그 날짜는 그대로 둔다 (옛 방법 값과 새 방법 값이 섞이지 않게)
                 print(f"{d} 하향 · 상방 다시 채우기: 일봉을 못 받은 종목 {sum(1 for c in codes if cnt[c][0] is None)}개 — 이 날짜는 바꾸지 않음", flush=True); continue
@@ -567,7 +604,7 @@ def main():
     except RuntimeError as e: raise SystemExit(f"{e} — 저장하지 않고 끝냄")
 
     with ThreadPoolExecutor(max_workers=4) as ex:
-        nav = list(ex.map(lambda it: M.naver_day(it['code'], day), items))
+        nav = list(ex.map(lambda it: naver_day(it['code'], day), items))
 
     call = new_counts(); cvol = new_counts(); cval = new_counts()      # 단계 건수: 합친 대상 / 거래량 상위 / 거래대금 상위
     rows = []; nofetch = 0; nobar = 0; t0 = time.time()
