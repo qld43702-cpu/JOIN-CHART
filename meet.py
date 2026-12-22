@@ -37,8 +37,9 @@ JOIN-CHART 녹색선 만남 — 평일 저녁 9시 20분, GitHub Actions(meet.ym
 테마 · 업종 (이 메뉴만): 통과한 줄마다 가장 최근 주간 테마(theme.py 가 쌓은 theme_weeks)에서 그 종목이 든 테마를 순위 순으로 붙이고(themes — 테마의 종목은 네이버 테마 구성, a = 블로그 글에 나온 횟수),
     네이버 업종 이름(sector)도 같이 붙인다. 화면이 "테마 상위 N개" 숫자에 따라 테마를 보이고, 그 안에 든 테마가 없으면 업종을 보인다.
     그날 쓴 테마 순위표는 문서의 theme 에 같이 쌓는다. 테마 · 업종을 못 받아도 나머지는 그대로 쌓는다.
-신규 · 중복 (이 메뉴만): 그날 목록을 바로 앞에 쌓인 날짜의 목록과 비교해 줄마다 streak 를 넣는다(비교 단위 = 종목 + 봉).
-    앞 날짜에 없던 줄 = 1(신규), 있던 줄 = 앞 날짜 값 + 1(오늘을 포함해 연속으로 목록에 든 거래일 수). 통과 조건과 다른 값은 그대로다.
+신규 · 중복 (이 메뉴만): 그날 목록을 바로 앞에 쌓인 날짜의 목록과 비교해 줄마다 streak 를 넣는다(비교 단위 = 종목).
+    앞 날짜에 어느 봉으로도 없던 종목 = 1(신규), 어느 봉으로든 있던 종목 = 앞 날짜 값 + 1(오늘을 포함해 연속으로 목록에 든 거래일 수).
+    한 종목의 여러 줄은 모두 같은 값. 중복 종목인데 그 봉으로는 앞 날짜에 없던 줄은 tfNew = True("봉 추가"). 통과 조건과 다른 값은 그대로다.
 저장(Firestore): meet_days/{YYYYMMDD} / meet_meta/dates · state.  통과한 줄만 쌓는다(한 줄 = 종목 + 봉 종류). 단계별 건수는 counts 에.
 기록(log)에는 건수만 찍는다 — 종목명·종목코드는 찍지 않는다.
 """
@@ -391,22 +392,30 @@ def get_day(st, d):
 
 
 def streak(doc, prev, pdate):
-    """줄마다 streak 를 넣는다: 오늘을 포함해 연속으로 목록에 든 거래일 수 (1 = 신규, 2 이상 = 중복). 비교 단위는 한 줄(종목 + 봉).
-    prev = 바로 앞에 쌓인 날짜의 문서(없으면 모두 신규), pdate = 그 날짜. 돌려주는 값: 건수 {new, dup, dist: {'2': 줄 수, …}}"""
-    p = {(r.get('code'), r.get('tf')): (r.get('streak') or 1) for r in ((prev or {}).get('rows') or [])}
+    """줄마다 streak 를 넣는다: 그 종목이 오늘을 포함해 어느 봉으로든 연속으로 목록에 든 거래일 수 (1 = 신규, 2 이상 = 중복).
+    비교 단위는 종목이다 — 한 종목의 여러 줄(봉)은 모두 같은 값. tfNew = 중복 종목인데 그 봉으로는 앞 날짜 목록에 없던 줄("봉 추가").
+    prev = 바로 앞에 쌓인 날짜의 문서(없으면 모두 신규), pdate = 그 날짜.
+    돌려주는 값: 건수 {new, dup, tfNew(줄 수), newStocks, dupStocks(종목 수), dist: {'2': 줄 수, …}}"""
+    p = {}; ptf = set()
+    for r in ((prev or {}).get('rows') or []):
+        p[r.get('code')] = max(p.get(r.get('code'), 1), r.get('streak') or 1)
+        ptf.add((r.get('code'), r.get('tf')))
     rows = doc.get('rows') or []
     for r in rows:
-        k = (r.get('code'), r.get('tf'))
+        k = r.get('code')
         r['streak'] = p[k] + 1 if k in p else 1
+        r['tfNew'] = k in p and (k, r.get('tf')) not in ptf
     dist = collections.Counter(r['streak'] for r in rows if r['streak'] >= 2)
-    c = {'new': sum(1 for r in rows if r['streak'] == 1), 'dup': sum(dist.values()), 'dist': {str(k): dist[k] for k in sorted(dist)}}
+    c = {'new': sum(1 for r in rows if r['streak'] == 1), 'dup': sum(dist.values()), 'tfNew': sum(1 for r in rows if r['tfNew']),
+         'newStocks': len({r.get('code') for r in rows if r['streak'] == 1}), 'dupStocks': len({r.get('code') for r in rows if r['streak'] >= 2}),
+         'dist': {str(k): dist[k] for k in sorted(dist)}}
     doc['prevDate'] = pdate if prev else None
     doc.setdefault('counts', {})['streak'] = c
     return c
 
 
 def streak_line(c):
-    return f"신규 {c['new']}줄 · 중복 {c['dup']}줄" + ''.join(f" · {k}일째 {v}줄" for k, v in c['dist'].items())
+    return f"신규 {c['new']}줄({c['newStocks']}종목) · 중복 {c['dup']}줄({c['dupStocks']}종목) · 봉 추가 {c['tfNew']}줄" + ''.join(f" · {k}일째 {v}줄" for k, v in c['dist'].items())
 
 
 def new_counts(): return {tf: {k: 0 for k in STAGES} for tf, _, _ in TFS}
