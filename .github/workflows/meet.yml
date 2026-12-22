@@ -33,6 +33,10 @@ on:
         description: '이미 쌓인 모든 날짜의 줄에 그날 거래량 · 거래대금 값만 채움 (봉을 받지 않음)'
         type: boolean
         default: false
+      sig:
+        description: '이미 쌓인 모든 날짜의 줄에 하향 · 상방 횟수만 다시 채움 (네이버 일봉만 받음)'
+        type: boolean
+        default: false
 
 # 테마 갱신(theme.yml)과 같은 묶음 — 테마 갱신이 도는 동안에는 시작하지 않고 끝나기를 기다린다.
 concurrency:
@@ -60,4 +64,4 @@ jobs:
           LS_APP_KEY: ${{ secrets.LS_APP_KEY }}
           LS_APP_SECRET: ${{ secrets.LS_APP_SECRET }}
           MEET_DATE: ${{ inputs.date }}
-        run: python meet.py --date "$MEET_DATE" ${{ inputs.redo && '--redo' || '' }} ${{ inputs.tag && '--tag' || '' }} ${{ inputs.streak && '--streak' || '' }} ${{ inputs.amt && '--amt' || '' }}
+        run: python meet.py --date "$MEET_DATE" ${{ inputs.redo && '--redo' || '' }} ${{ inputs.tag && '--tag' || '' }} ${{ inputs.streak && '--streak' || '' }} ${{ inputs.amt && '--amt' || '' }} ${{ inputs.sig && '--sig' || '' }}

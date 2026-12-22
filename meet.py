@@ -10,6 +10,7 @@ JOIN-CHART 녹색선 만남 — 평일 밤, 그날 테마 갱신(theme.yml, 밤 
   python meet.py --tag              이미 쌓인 날짜 것(--date 가 없으면 가장 최근)에 테마 · 업종만 다시 붙인다 (봉을 받지 않고 다른 값은 그대로)
   python meet.py --streak           이미 쌓인 모든 날짜에 신규 · 중복(streak)만 다시 채운다 (봉을 받지 않고 다른 값은 그대로. 지난 날짜를 다시 쌓은 뒤에도 돌린다)
   python meet.py --amt              이미 쌓인 모든 날짜의 줄에 그날 거래량(vol) · 거래대금(val)만 채운다 (야후 일봉. 봉을 받지 않고 다른 값은 그대로)
+  python meet.py --sig              이미 쌓인 모든 날짜의 줄에 하향 · 상방 횟수(down · up)만 다시 채운다 (네이버 일봉만 받고 다른 값은 그대로)
 
 무엇을 찾는가
   화면의 두 녹색선(진한 선 · 흐린 선)이 모두 위로 향하고, 그 끝인 상승 목표가까지 아직 많이 남은 종목.
@@ -27,7 +28,8 @@ JOIN-CHART 녹색선 만남 — 평일 밤, 그날 테마 갱신(theme.yml, 밤 
 함께 쌓는 값
   기울기(하루 %) = 봉당 기울기 ÷ 그 선의 시작 가격 × 100 × 하루 봉 수 (60분봉 = 최근 20거래일의 하루 봉 수 가운데값, 일봉 1, 주봉 1/5)
   위험선(dn_target)과 현재가가 위험선보다 몇 % 위인지,
-  지난 20거래일의 2일선 하향 신호 횟수 · 상향 모양 횟수 (m2down.py 의 signal_days · shape_days 그대로, 네이버 일봉),
+  2일선 하향 신호 횟수(down) · 상향 모양 횟수(up) — 지난 40거래일 안에서, 신호 봉의 2일선 값이 기준 가격(그 목록 날짜의 일봉 종가)의 위아래 10% 안인 것만 센다
+  (신호 정의는 m2down.py 의 signal_days · shape_days 그대로, 네이버 일봉. 60분봉 · 일봉 · 주봉 어느 줄이든 일봉으로 센다),
   거래량 상위인지 · 거래대금 상위인지와 시장 안에서의 각 순위, 그날 거래량(vol, 주) · 거래대금(val, 원) — 화면의 정렬 단추가 쓴다.
 
 대상 (이 메뉴만): 그날 거래량 상위(코스피 100 + 코스닥 100)와 거래대금 상위(코스피 100 + 코스닥 100)를 합친 종목 전부.
@@ -55,7 +57,8 @@ import m2down as M
 import morning as MO
 
 PCT = 0.30            # 목표가까지 남은 폭
-SIGDAYS = 20          # 신호 횟수를 세는 거래일 수
+SIGDAYS = 40          # 신호 횟수를 세는 거래일 수
+SIGPCT = 0.10         # 신호 봉의 2일선 값이 기준 가격(그 날짜 종가)의 위아래 이 폭 안일 때만 센다
 TOPN = G.TOPN         # 시장마다 거래량 상위 100, 거래대금 상위 100
 _KST = T._KST
 # 봉 종류: (저장 이름, analyze.py 가 build_projection 에 주는 fut, period)
@@ -308,6 +311,19 @@ def meet_one(raw, blk, bpd):
                   'mainAt': at(mi), 'mainPrice': round(mp, 2), 'pastAt': at(a), 'pastPrice': round(pp, 2)}
 
 
+def sig_counts(d1, day):
+    """네이버 일봉 → (하향 신호 횟수, 상향 모양 횟수). 지난 SIGDAYS 거래일 안에서, 신호 봉의 2일선 값이 그 날짜 종가의 위아래 SIGPCT 안인 것만.
+    신호 봉을 고르는 것은 m2down.py 의 signal_days · shape_days 그대로(이 실행 안에서만 기간을 SIGDAYS 로 본다. 그 파일은 그대로). 그날 봉이 없으면 (None, None)"""
+    M.WINDOW = SIGDAYS
+    sg = M.signal_days(d1, day) if d1 else None
+    if not sg: return None, None
+    ref = sg[0]
+    b = [x for x in d1 if x['d'] <= day]
+    m2 = {b[i]['d']: (b[i]['c'] + b[i - 1]['c']) / 2 for i in range(1, len(b))}
+    near = lambda ds: sum(1 for d in ds if ref > 0 and abs(m2[d] / ref - 1) <= SIGPCT)
+    return near(sg[1]), near(M.shape_days(d1, day))
+
+
 def bars_per_day(h1):
     """60분봉의 실제 하루 봉 수: 최근 20거래일의 하루 봉 수 가운데값"""
     cnt = {}
@@ -494,6 +510,31 @@ def main():
         st.close()
         return
 
+    if "--sig" in a:                                      # 이미 쌓인 모든 날짜의 줄에 하향 · 상방 횟수만 다시 채운다 (날짜마다 그 날짜까지의 네이버 일봉, 기준 가격 = 그 날짜 종가)
+        st = T.FileStore(dry) if dry else T.FireStore()
+        for d in sorted(st.all('meet_meta').get('dates', {}).get('list', [])):
+            doc = get_day(st, d)
+            if not doc: continue
+            rows = doc.get('rows') or []
+            codes = sorted({r.get('code') for r in rows})
+            with ThreadPoolExecutor(max_workers=4) as ex:
+                got = dict(zip(codes, ex.map(lambda c: M.naver_day(c, d), codes)))
+            for _ in range(3):                            # 못 받은 종목만 쉬었다가 다시 받는다
+                bad = [c for c in codes if not got[c]]
+                if not bad: break
+                time.sleep(5)
+                for c in bad: got[c] = M.naver_day(c, d)
+            cnt = {c: sig_counts(got[c], d) for c in codes}
+            if any(cnt[c][0] is None for c in codes):     # 하나라도 못 세면 그 날짜는 그대로 둔다 (옛 방법 값과 새 방법 값이 섞이지 않게)
+                print(f"{d} 하향 · 상방 다시 채우기: 일봉을 못 받은 종목 {sum(1 for c in codes if cnt[c][0] is None)}개 — 이 날짜는 바꾸지 않음", flush=True); continue
+            for r in rows: r['down'], r['up'] = cnt[r.get('code')]
+            doc.setdefault('counts', {})['sigFill'] = {'days': SIGDAYS, 'pct': SIGPCT, 'rows': len(rows), 'stocks': len(codes)}
+            st.put('meet_days', d, doc)
+            dist = lambda k: ' '.join(f"{n}번 {sum(1 for r in rows if r[k] == n)}" for n in (0, 1, 2)) + f" 3번 이상 {sum(1 for r in rows if r[k] >= 3)}"
+            print(f"{d} 하향 · 상방 다시 채우기: 줄 {len(rows)} / 하향 {dist('down')} / 상방 {dist('up')}", flush=True)
+        st.close()
+        return
+
     if "--tag" in a:                                      # 이미 쌓인 날짜 것에 테마 · 업종만 붙인다
         st = T.FileStore(dry) if dry else T.FireStore()
         dates = st.all('meet_meta').get('dates', {}).get('list', [])
@@ -525,7 +566,6 @@ def main():
     try: fetch, week_of = load_ls()
     except RuntimeError as e: raise SystemExit(f"{e} — 저장하지 않고 끝냄")
 
-    M.WINDOW = SIGDAYS                                    # 이 실행 안에서만: 신호를 지난 20거래일로 센다 (m2down.py 파일은 그대로)
     with ThreadPoolExecutor(max_workers=4) as ex:
         nav = list(ex.map(lambda it: M.naver_day(it['code'], day), items))
 
@@ -537,8 +577,7 @@ def main():
         got = calc_stock(S, it, b3, day, week_of, [call] + ([cvol] if it['volTop'] else []) + ([cval] if it['valTop'] else []))
         if got is None: nobar += 1; continue
         if got:
-            sg = M.signal_days(d1, day) if d1 else None
-            dn = len(sg[1]) if sg else None; up = len(M.shape_days(d1, day)) if sg else None
+            dn, up = sig_counts(d1, day)                  # 지난 40거래일 · 그날 종가의 위아래 10% 안에서 나온 신호만
             for v in got: v['down'] = dn; v['up'] = up
             rows += got
     secs = int(time.time() - t0)
