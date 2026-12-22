@@ -140,6 +140,16 @@ def _lsprobe(headers):
     else: out['out']=(first or {}).get(tr+'OutBlock'); out['last_out']=last.get(tr+'OutBlock'); out['rows']=rows
     return 200,out
 
+# ===== 백업용(임시) — 관리자 메뉴 정리(2026-12-22) 전에 지울 모음을 통째로 받아 둔다. 아래 모음만, 읽기만. 정리가 끝나면 지운다 =====
+#  GET /api/export?kind=raw&coll=모음            → 문서 이름 목록
+#  GET /api/export?kind=raw&coll=모음&id=문서이름  → 그 문서 전부
+_RAW=('track_days','track_meta','track_picks','track_weekly','morning_days','morning_meta','m2down_days','m2down_meta','m2up_days','m2up_meta')
+def _raw(db, coll, did):
+    if coll not in _RAW: return 400,{'error':'coll'}
+    if not did: return 200,{'coll':coll,'ids':sorted(s.id for s in db.collection(coll).select([]).stream())}
+    s=db.collection(coll).document(did).get()
+    return 200,{'coll':coll,'id':did,'exists':s.exists,'doc':s.to_dict() if s.exists else None}
+
 class handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
@@ -149,6 +159,10 @@ class handler(BaseHTTPRequestHandler):
             kind=g('kind'); part=g('part'); lst=g('list')=='1'
             if kind=='lsprobe':
                 st,body=_lsprobe(self.headers)
+                return _send(self,st,body)
+            if kind=='raw':
+                import _auth
+                st,body=_raw(_auth.db(),g('coll'),g('id'))
                 return _send(self,st,body)
             lo=_day(g('from'),'00000000'); hi=_day(g('to'),'99999999')
             if kind not in KINDS: return _send(self,400,{'error':'kind'})
