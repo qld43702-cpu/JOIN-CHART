@@ -476,6 +476,11 @@ def main():
             codes = sorted(mk)
             with ThreadPoolExecutor(max_workers=8) as ex:
                 got = dict(zip(codes, ex.map(lambda c: yahoo_day(c + T.suffix(mk[c]), d), codes)))
+            for _ in range(3):                            # 못 받은 종목만 쉬었다가 다시 받는다
+                bad = [c for c in codes if not isinstance(got[c], tuple)]
+                if not bad: break
+                time.sleep(5)
+                for c in bad: got[c] = yahoo_day(c + T.suffix(mk[c]), d)
             for r in rows:
                 v = got.get(r.get('code'))
                 ok = isinstance(v, tuple)
