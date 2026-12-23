@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1798020372 -->
+<!-- BUILD:1798021690 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -884,10 +884,10 @@ document.addEventListener('change',function(e){
 });
 
 // ===== NXT (서버 /api/admin?view=nxt — nxt.py 가 평일 19:00 에 쌓은 것을 읽기만 한다. 메뉴를 열 때 새로 받지 않는다) =====
-// 저장분: 네이버 NXT 등락률 순위 위 50개 가운데, 받는 시점의 "녹색선 만남" 가장 최근 목록에 있는 종목. 종목마다 meet = 그 목록의 그 종목 줄들(봉 · 며칠째 · 목표가 · 남은 % · 거래 줄어듦).
-// 표는 봉마다 한 줄(한 종목이 여러 봉으로 걸려 있으면 여러 줄), 등락률 높은 순. 종목을 누르면 녹색선 만남과 같은 방식(mtOpen)으로 그 봉의 탭이 열린다.
+// 저장분: "녹색선 만남" 가장 최근 목록의 종목 가운데 정규장이 끝난 뒤 NXT 애프터마켓에서 오른 종목(장후 등락률 = NXT 현재가 ÷ 정규장 15:30 종가 − 1 이 0 보다 큰 종목).
+// 종목마다 meet = 그 목록의 그 종목 줄들(봉 · 며칠째 · 목표가 · 남은 % · 거래 줄어듦).
+// 표는 봉마다 한 줄(한 종목이 여러 봉으로 걸려 있으면 여러 줄), 장후 등락률 높은 순. 종목을 누르면 녹색선 만남과 같은 방식(mtOpen)으로 그 봉의 탭이 열린다.
 var NX=null;
-var NX_SESS={'AFTER_MARKET':'애프터마켓','PRE_MARKET':'프리마켓','REGULAR_MARKET':'정규장'};
 async function loadNxt(date){
   var r; try{ r=await jcApi('/api/admin?view=nxt'+(date?'&date='+encodeURIComponent(date):'')); }catch(e){ r=null; }
   NX=(r&&r.dates)?r:null; paintNxt();
@@ -895,29 +895,32 @@ async function loadNxt(date){
 function paintNxt(){
   var box=document.getElementById('nxBody');
   if(!NX||!NX.dates.length||!NX.doc){ box.innerHTML='<div class="card"><div class="mempty">'+TR_NONE+'</div></div>'; return; }
-  var D=NX.doc, list=(D.rows||[]).map(function(r,i){ return [r,i]; }).sort(function(x,y){
-    var a=x[0].chg, b=y[0].chg; if(a==null&&b==null) return x[1]-y[1]; if(a==null) return 1; if(b==null) return -1; return (b-a)||(x[1]-y[1]); }).map(function(x){ return x[0]; });
+  var D=NX.doc, C=D.counts||{}, list=(D.rows||[]).map(function(r,i){ return [r,i]; }).sort(function(x,y){
+    var a=x[0].after, b=y[0].after; if(a==null&&b==null) return x[1]-y[1]; if(a==null) return 1; if(b==null) return -1; return (b-a)||(x[1]-y[1]); }).map(function(x){ return x[0]; });
   var pct=function(v){ return v==null?'—':'<span class="'+(v>0?'mt-up':(v<0?'mt-dn':''))+'">'+(v>0?'+':'')+Number(v).toFixed(2)+'</span>'; };
   var n0=function(v){ return v==null?'—':Number(v).toLocaleString('ko-KR',{maximumFractionDigits:0}); };
   var f=function(v,d){ return v==null?'—':Number(v).toLocaleString('ko-KR',{minimumFractionDigits:d,maximumFractionDigits:d}); };
-  var h='<div class="card"><div class="card-title">NXT 등락률 순위 위 '+esc(D.top||50)+'개 가운데 녹색선 만남 목록에 있는 종목</div>'
+  var cnt=function(v){ return v==null?'—':esc(v)+'개'; };
+  var h='<div class="card"><div class="card-title">녹색선 만남 목록 종목 가운데 정규장 뒤 NXT 에서 오른 종목</div>'
     +'<div class="sbar"><select id="nxDate">'+NX.dates.map(function(d){return '<option value="'+esc(d)+'"'+(d===NX.date?' selected':'')+'>'+esc(trDay(d))+'</option>';}).join('')+'</select></div></div>';
   h+='<div class="nx-info"><span><span>받은 시각</span>'+esc(String(D.fetchedAt||'').slice(11)||'—')+'</span>'
-    +'<span><span>장 구분</span>'+esc(NX_SESS[D.session]||D.session||'—')+'</span>'
-    +'<span><span>겹친 종목</span>'+list.length+'개</span>'
-    +'<span><span>견준 목록</span>'+esc(D.meetDate?trDay(D.meetDate):'—')+'</span></div>';
-  if(!list.length){ box.innerHTML=h+'<div class="card"><div class="mempty">겹치는 종목 없음</div></div>'; return; }
-  var W=[7,17,5,9,8,10,10,7,9,10,8];
-  var heads=[['NXT\n순위','NXT 등락률 순위(위 50개 안에서 몇 위)','mt-r'],['종목'],['시장','','mt-c'],['현재가','','mt-r'],['등락률','','mt-r'],['거래량','','mt-r'],['거래대금\n(억)','거래대금(억 원)','mt-r'],
+    +'<span><span>견준 목록</span>'+esc(D.meetDate?trDay(D.meetDate):'—')+'</span>'
+    +'<span><span>견준 종목</span>'+cnt(C.meetStocks)+'</span>'
+    +'<span><span>NXT 에서 거래된 종목</span>'+cnt(C.nxtStocks)+'</span>'
+    +'<span><span>장후에 오른 종목</span>'+list.length+'개</span></div>';
+  if(!list.length){ box.innerHTML=h+'<div class="card"><div class="mempty">장후에 오른 종목 없음</div></div>'; return; }
+  var W=[17,5,10,10,9,9,10,6,8,9,7];
+  var heads=[['종목'],['시장','','mt-c'],['정규장\n종가','정규장 종가(KRX 15:30)','mt-r'],['NXT\n현재가','받은 시각의 NXT 현재가','mt-r'],['장후\n등락률','NXT 현재가 ÷ 정규장 종가 − 1 (%)','mt-r'],
+    ['정규장\n등락률','정규장 종가의 전일 대비 %','mt-r'],['장후 거래대금\n(억)','정규장 뒤 NXT 거래대금(억 원)','mt-r'],
     ['봉','','mt-c mt-g'],['며칠째'],['목표가','','mt-r'],['남은 %','','mt-r']];
   var body=list.map(function(r){
     var ms=(r.meet&&r.meet.length)?r.meet:[{}];
     return ms.map(function(m){
-      return '<tr><td class="mt-r">'+esc(r.rank)+'</td>'
-        +'<td class="mt-wrap"><span class="mt-name" data-code="'+esc(r.code)+'" data-tf="'+esc(m.tf||'')+'" style="color:#185fa5;text-decoration:underline;cursor:pointer">'+esc(r.name)+'</span>'
+      return '<tr><td class="mt-wrap"><span class="mt-name" data-code="'+esc(r.code)+'" data-tf="'+esc(m.tf||'')+'" style="color:#185fa5;text-decoration:underline;cursor:pointer">'+esc(r.name)+'</span>'
           +(m.thin===true?' <span class="mt-add" title="그날 거래량 상위에도 거래대금 상위에도 들지 못했지만, 앞 날짜 목록에 있어 이어서 검사해 통과한 줄">거래 줄어듦</span>':'')+'</td>'
         +'<td class="mt-c" title="'+esc(r.market)+'">'+esc(MT_MK[r.market]||r.market)+'</td>'
-        +'<td class="mt-r">'+n0(r.price)+'</td><td class="mt-r mt-b">'+pct(r.chg)+'</td><td class="mt-r">'+n0(r.vol)+'</td><td class="mt-r">'+(r.val==null?'—':n0(r.val/1e8))+'</td>'
+        +'<td class="mt-r">'+n0(r.close)+'</td><td class="mt-r">'+n0(r.nxt)+'</td><td class="mt-r mt-b">'+pct(r.after)+'</td><td class="mt-r">'+pct(r.reg)+'</td>'
+        +'<td class="mt-r">'+(r.aval==null?'—':f(r.aval/1e8,1))+'</td>'
         +'<td class="mt-c mt-g">'+esc(MT_TF[m.tf]||m.tf||'—')+'</td>'
         +'<td>'+(m.streak==null?'—':(m.streak>=2?'<b>'+esc(m.streak)+'</b>일째':'<span style="color:#0B5E53">신규</span>'))+'</td>'
         +'<td class="mt-r">'+n0(m.target)+'</td><td class="mt-r mt-b">'+f(m.remainPct,2)+'</td></tr>';
