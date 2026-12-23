@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1797912940 -->
+<!-- BUILD:1797985773 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -183,6 +183,8 @@ th.c-memo,td.c-memo{width:100%}
 #page-meet .mt-od:first-child{border-left:0}
 #page-meet .mt-od.on{background:#1B3350;color:#fff;font-weight:700}
 #page-meet .mt-more{font:inherit;font-size:15px;min-height:44px;padding:6px 14px;border-radius:22px;border:1px dashed #9AA7B4;background:#F5F7FA;color:#33475B;font-weight:600;cursor:pointer}
+#page-meet .mt-past{max-width:640px}
+#page-meet .mt-past table{min-width:0}
 #page-meet .mt-up{color:#D92D20}
 #page-meet .mt-dn{color:#1D4ED8}
 #page-meet .mt-th span .mt-up{color:#D92D20}#page-meet .mt-th span .mt-dn{color:#1D4ED8}
@@ -679,7 +681,8 @@ var MT_NEW=false;
 var MT_MK={'코스피':'P','코스닥':'D'};
 // 정렬: risk = 위험선 가까운 순(기본. "위험선 %"가 작은 줄이 위, 값이 없는 줄은 맨 아래), val = 그날 거래대금이 큰 순, vol = 그날 거래량이 큰 순 (값이 없는 날짜는 순위가 작은 순), am = 아침 등락률이 높은 순(아침 자료가 있을 때만).
 // 신규 · 중복 묶음 안에서 정렬한다. 테마 단추를 누른 동안에는 아침 자료가 있으면 고른 정렬과 상관없이 아침 등락률 순으로 보인다.
-// 아침 자료(MT.am): meet_am.py 가 그 목록의 다음 거래일 09:15 에 받은 테마별 등락률(themes)과 목록 종목의 현재가 · 전일 대비 % · 거래대금(stocks). 없으면 null.
+// 아침 자료(MT.am): meet_am.py 가 그 목록의 다음 거래일 09:15 에 받은 테마별 등락률(themes)과 대상 종목의 현재가 · 전일 대비 % · 거래대금(stocks). 없으면 null.
+// 대상 종목 = 저장된 모든 날짜의 목록에 한 번이라도 걸린 종목. MT.am.past = 이 목록에는 없지만 그 전 목록에 걸렸던 종목들(있을 때만) — 테마 등락률 · 단추의 종목 수에 같이 들고, 테마 단추를 누르면 표 아래에 따로 보인다.
 var MT_SORT='risk';
 // 칸 폭(%) — 신규 표와 중복 표가 같은 폭을 써서 세로로 줄이 맞는다
 var MT_W=[12.0625,8.5625,3.5625,11.0625,4.5625,4.0625,6.0625,6.5625,7.0625,6.0625,6.5625,6.0625,3.5625,3.5625,5.0625,5.0625];
@@ -694,7 +697,8 @@ function paintMeet(){
   if(!MT||!MT.dates.length){ box.innerHTML='<div class="card"><div class="mempty">'+TR_NONE+'</div></div>'; return; }
   var all=(MT.rows||[]).slice();
   var AM=(MT.am&&MT.am.themes&&MT.am.stocks)?MT.am:null;      // 아침 자료
-  var amTh={}; if(AM) AM.themes.forEach(function(t){ amTh[t.name]=t.chg; });
+  var amTh={}, amN={}; if(AM) AM.themes.forEach(function(t){ amTh[t.name]=t.chg; amN[t.name]=t.n; });
+  var PAST=(AM&&AM.past)?AM.past:null;                       // 이 목록에는 없지만 그 전 목록에 걸렸던 종목들 (이 방법으로 쌓은 아침 자료에만 있다)
   var amOf=function(r){ var x=AM&&AM.stocks[r.code]; return (x&&x.chg!=null)?x.chg:null; };   // 그 종목의 아침 전일 대비 %
   var nVol=all.filter(function(r){ return r.volTop===true; }).length, nVal=all.filter(function(r){ return r.valTop===true; }).length;
   // 테마: meet.py 가 줄마다 붙여 둔 themes([{r:순위, n:이름}], 순위 순) 가운데 순위가 MT_N 안인 것만 "테마 / 업종" 칸에 쓴다. 없으면 업종(sector).
@@ -710,7 +714,7 @@ function paintMeet(){
   if(AM){
     var byAm=function(a,b){                                // 아침 등락률 순. 등락률이 없는 테마(이 목록에 종목이 없는 테마)는 어느 순서에서든 맨 뒤
       var x=amTh[a.name], y=amTh[b.name]; if(x==null&&y==null) return (a.rank||0)-(b.rank||0); if(x==null) return 1; if(y==null) return -1; return (MT_ASC?x-y:y-x)||((a.rank||0)-(b.rank||0)); };
-    var rest=TH.filter(function(t){ return t.rank>MT_N&&thCnt[t.name]; }).sort(byAm);
+    var rest=TH.filter(function(t){ return t.rank>MT_N&&(thCnt[t.name]||(PAST&&amTh[t.name]!=null)); }).sort(byAm);
     nRest=rest.length;
     MT_TOP=MT_TOP.sort(byAm).concat(MT_MORE?rest:[]);     // 보이는 단추들: 뽑힌 테마(앞의 nTop 개) + 펼쳤으면 나머지
   }
@@ -753,7 +757,7 @@ function paintMeet(){
       +'<span>갱신 '+esc(trDay(MT.theme.date||''))+'</span></div>'
       ;
     var thBtn=function(t,i){
-        var nw=t['new']?' <span class="mt-add">새</span>':'', cnt=Object.keys(thCnt[t.name]||{}).length, posts='30일 글 '+n0(t.n30)+'건'+(t.cap?' 이상':'');
+        var nw=t['new']?' <span class="mt-add">새</span>':'', cnt=PAST?(amN[t.name]||0):Object.keys(thCnt[t.name]||{}).length, posts='30일 글 '+n0(t.n30)+'건'+(t.cap?' 이상':'');
         if(AM) return '<button type="button" class="mt-th'+(MT_SEL[t.name]?' on':'')+'" data-i="'+i+'" title="'+esc(t.name+' · '+posts+' · 글 수 순위 '+t.rank)+'"><b>'+(i+1)+' '+esc(mtShort(t.name))+'</b>'+nw
           +' <span>'+(amTh[t.name]==null?'—':pct(amTh[t.name],'%'))+' · '+cnt+'종목</span></button>';
         return '<button type="button" class="mt-th'+(MT_SEL[t.name]?' on':'')+'" data-i="'+i+'" title="'+esc(t.name)+'"><b>'+esc(t.rank)+' '+esc(mtShort(t.name))+'</b>'+nw+' <span>'
@@ -800,6 +804,16 @@ function paintMeet(){
     var tbl=function(a){ return a.length?'<div class="mt-box" style="margin-bottom:18px"><table>'+cols+'<tbody>'+a.map(line).join('')+'</tbody></table></div>':'<div style="margin-bottom:18px"></div>'; };
     h+='<div class="mt-hd"><span class="mt-pill" style="background:#D9F0EA;color:#0B5E53">신규</span>'+rNew.length+'줄 · '+nStk(rNew)+'종목</div>'+tbl(rNew)
       +'<div class="mt-hd"><span class="mt-pill" style="background:#E8ECF1;color:#33475B">중복</span>'+rDup.length+'줄 · 어제도 목록에 있던 종목</div>'+tbl(rDup);
+  }
+  if(PAST&&nSel){                                          // 누른 테마의, 이 목록에는 없지만 그 전 목록에 걸렸던 종목들: 종목 · 마지막으로 걸린 날짜 · 아침 %. 아침 등락률 순(값이 없는 종목은 맨 아래)
+    var pv=function(p){ var x=AM.stocks[p.code]; return (x&&x.chg!=null)?x.chg:null; };
+    var pl=PAST.filter(function(p){ return (p.themes||[]).some(function(n){ return MT_SEL[n]; }); }).map(function(p,i){ return [p,i]; }).sort(function(x,y){
+      var a=pv(x[0]), b=pv(y[0]); if(a==null&&b==null) return x[1]-y[1]; if(a==null) return 1; if(b==null) return -1; return (b-a)||(x[1]-y[1]); }).map(function(x){ return x[0]; });
+    h+='<div class="mt-hd"><span class="mt-pill" style="background:#FFF1DB;color:#8A4B00">전 목록</span>'+pl.length+'종목 · 최근 목록에는 없지만 그 전 목록에 걸렸던 종목</div>'
+      +(pl.length?'<div class="mt-box mt-past" style="margin-bottom:18px"><table><colgroup><col style="width:50%"><col style="width:30%"><col style="width:20%"></colgroup>'
+        +'<thead><tr><th>종목</th><th>마지막으로 걸린 날짜</th><th class="mt-r">아침 %</th></tr></thead><tbody>'
+        +pl.map(function(p){ return '<tr><td class="mt-wrap">'+esc(p.name)+'</td><td>'+esc(trDay(p.last))+'</td><td class="mt-r mt-b">'+pct(pv(p))+'</td></tr>'; }).join('')+'</tbody></table></div>'
+        :'<div style="margin-bottom:18px"></div>');
   }
   box.innerHTML=h;
   if(window.fitTables) fitTables();
