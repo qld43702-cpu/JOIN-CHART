@@ -1,7 +1,7 @@
 name: NXT 받기
 
 # 관리자 화면 "NXT" 메뉴용. 결과는 Firestore 에만 쌓고 저장소에는 아무것도 남기지 않는다.
-# 공개 주소만 읽는다(네이버 NXT 등락률 순위). 열쇠는 쓰지 않는다.
+# NXT 현재가는 네이버 종목별 시세, 정규장 종가와 장후 거래는 LS 1분봉(t8452)에서 받는다.
 # GitHub 예약 실행은 늦게 도는 일이 있어서 일찍 두 번 걸어 두고, 스크립트가 19:00:00(한국)까지 기다렸다가 받는다.
 # 늦게 돌면 도는 즉시 받고(실제로 받은 시각을 저장), 20:00 이 지났으면 받지 않는다. 그날 것이 이미 있으면 건너뛴다.
 on:
@@ -44,6 +44,8 @@ jobs:
       - name: NXT 받기
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          LS_APP_KEY: ${{ secrets.LS_APP_KEY }}
+          LS_APP_SECRET: ${{ secrets.LS_APP_SECRET }}
           EVENT: ${{ github.event_name }}
           IN_WAIT: ${{ inputs.wait }}
           IN_REDO: ${{ inputs.redo }}
