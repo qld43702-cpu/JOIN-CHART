@@ -3,6 +3,7 @@
 #  GET  /api/admin                       → 가입자 목록
 #  GET  /api/admin?view=green&date=YYYYMMDD → 녹색선 아래 종목 (green.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
 #  GET  /api/admin?view=meet&date=YYYYMMDD → 녹색선 만남 (meet.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
+#  GET  /api/admin?view=nxt&date=YYYYMMDD → NXT (nxt.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
 #  POST /api/admin {uid, action}          action: approve(승인 30일) / extend(연장 +30일) / suspend(정지) / unsuspend(해제)
 #  POST /api/admin {uid, action:'memo', memo}        회원 메모 저장 (입금자명 등)
 #  POST /api/admin {uid, action:'setexp', date}      만료일 직접 지정 (YYYY-MM-DD, 한국 날짜의 그날 끝까지)
@@ -82,6 +83,18 @@ def _meet(date):
     out['am']=a.to_dict() if a.exists else None
     return out
 
+def _nxt(date):
+    """NXT (nxt.py 가 평일 19:00 에 쌓은 자료를 읽기만 한다). date 가 없거나 쌓인 날짜가 아니면 가장 최근 날짜. 저장된 값 그대로."""
+    db=_auth.db()
+    d=db.collection('nxt_meta').document('dates').get()
+    dates=sorted((d.to_dict() or {}).get('list') or []) if d.exists else []
+    out={'dates':dates[::-1],'date':'','doc':None}
+    if not dates: return out
+    if date not in dates: date=dates[-1]
+    s=db.collection('nxt_days').document(date).get()
+    out.update({'date':date,'doc':s.to_dict() if s.exists else None})
+    return out
+
 class handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
@@ -89,6 +102,7 @@ class handler(BaseHTTPRequestHandler):
             q=parse_qs(urlparse(self.path).query); view=(q.get('view') or [''])[0]
             if view=='green': return _auth.send_json(self,200,_green((q.get('date') or [''])[0]))
             if view=='meet': return _auth.send_json(self,200,_meet((q.get('date') or [''])[0]))
+            if view=='nxt': return _auth.send_json(self,200,_nxt((q.get('date') or [''])[0]))
             rows=[]; n=_auth.now(); today=n.astimezone(_auth._KST).date()
             for s in _auth.db().collection('users').stream():
                 u=s.to_dict(); exp=u.get('expiresAt')
