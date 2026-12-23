@@ -11,6 +11,8 @@ JOIN-CHART 녹색선 만남 — 평일 밤, 그날 테마 갱신(theme.yml, 밤 
   python meet.py --streak           이미 쌓인 모든 날짜에 신규 · 중복(streak)만 다시 채운다 (봉을 받지 않고 다른 값은 그대로. 지난 날짜를 다시 쌓은 뒤에도 돌린다)
   python meet.py --amt              이미 쌓인 모든 날짜의 줄에 그날 거래량(vol) · 거래대금(val)만 채운다 (야후 일봉. 봉을 받지 않고 다른 값은 그대로)
   python meet.py --sig              이미 쌓인 모든 날짜의 줄에 하향 · 상방 횟수(down · up)만 다시 채운다 (네이버 일봉만 받고 다른 값은 그대로)
+  python meet.py --carry            이미 쌓인 날짜를 앞에서부터 차례로: 앞 날짜 목록에 있다가 그날 순위에서 밀려 검사받지 못했던 종목을 그 날짜까지의 봉으로 검사해 통과한 줄만 더한다
+                                    (이미 저장된 줄의 값은 그대로. 며칠째는 모든 날짜에 다시 맞춘다)
 
 무엇을 찾는가
   화면의 두 녹색선(진한 선 · 흐린 선)이 모두 위로 향하고, 그 끝인 상승 목표가까지 아직 많이 남은 종목.
@@ -34,6 +36,8 @@ JOIN-CHART 녹색선 만남 — 평일 밤, 그날 테마 갱신(theme.yml, 밤 
 
 대상 (이 메뉴만): 그날 거래량 상위(코스피 100 + 코스닥 100)와 거래대금 상위(코스피 100 + 코스닥 100)를 합친 종목 전부.
     빼는 종목은 green.py 의 keep() 그대로. 당일은 네이버 시가총액 목록의 거래량 · 거래대금 칸, 지난 날짜는 야후 일봉의 거래량 · 종가 × 거래량.
+    거기에 더해, 바로 앞 날짜의 목록에 걸려 있던 종목도 그날 순위와 상관없이 같이 검사한다(통과 조건은 같다 — 통과하면 남고, 통과하지 못하면 빠진다).
+    그렇게 남은 줄(그날 거래량 상위에도 거래대금 상위에도 들지 못한 종목)에는 thin = True("거래 줄어듦")를 적는다. 그날의 거래량 · 거래대금 값과 시장 안 순위(100위 밖 순위 그대로)도 같이 쌓는다.
 봉: api/analyze.py 의 get_week_kr · get_day_kr · get_60m_kr 를 그대로 읽어 부른다(그 파일은 고치지 않음). 오늘 봉 덮어쓰기(t1102)는 하지 않는다(저녁에 돌아 봉이 끝난 뒤).
     주봉의 그 주 봉은 그 날짜까지의 일봉으로 만든다(지난 날짜를 쌓을 때 그 뒤 날짜가 섞이지 않게).
     LS 호출 한도(TR 마다 초당 1건) 때문에 종목을 하나씩 차례로 받는다.
@@ -225,7 +229,8 @@ def yahoo_day(ticker, day):
 
 def targets(day):
     """그날 거래량 상위(코스피 100 + 코스닥 100)와 거래대금 상위(코스피 100 + 코스닥 100)를 합친 종목.
-    종목마다 volRank · valRank(시장 안 순위), volTop · valTop(상위 100 안인가). 돌려주는 값: (대상, 날짜, 당일 계산인가)"""
+    종목마다 volRank · valRank(시장 안 순위), volTop · valTop(상위 100 안인가).
+    돌려주는 값: (대상, 날짜, 당일 계산인가, {종목코드: 종목} — 대상이 아닌 종목까지 그날 값과 순위가 든 전체 목록)"""
     lists = {mk: T.naver_now(mk) for mk in ("코스피", "코스닥")}
     ldate = collections.Counter(x['ldate'] for mk in lists for x in lists[mk] if x['ldate']).most_common(1)[0][0]
     live = day is None or day == ldate
@@ -259,7 +264,7 @@ def targets(day):
             for x in sub: x[rk] = None; x[tp] = False
             for i, x in enumerate(s, 1): x[rk] = i; x[tp] = i <= TOPN
         items += [x for x in sub if x['volTop'] or x['valTop']]
-    return items, day, live
+    return items, day, live, {x['code']: x for x in uni}
 
 
 # ───────────── 두 선 ─────────────
@@ -473,6 +478,96 @@ def streak_line(c):
     return f"신규 {c['new']}줄({c['newStocks']}종목) · 중복 {c['dup']}줄({c['dupStocks']}종목) · 봉 추가 {c['tfNew']}줄" + ''.join(f" · {k}일째 {v}줄" for k, v in c['dist'].items())
 
 
+# ───────────── 앞 날짜 목록에서 이어 검사 ─────────────
+def carry_items(prev, have, uni):
+    """바로 앞 날짜 목록에 걸려 있던 종목 가운데 그날 대상(거래량 상위 · 거래대금 상위)에 들지 못한 종목. 그날 순위와 상관없이 같이 검사한다.
+    prev = 앞 날짜 문서, have = 그날 대상의 종목코드들, uni = targets 의 넷째 값. 돌려주는 값: (이어 검사할 종목들, 그날 종목 목록에서 찾지 못한 수)"""
+    out = []; lost = 0
+    for c in sorted({r.get('code') for r in ((prev or {}).get('rows') or []) if r.get('code')} - set(have)):
+        x = uni.get(c)
+        if x is None: lost += 1; continue
+        x['carry'] = True; out.append(x)
+    return out, lost
+
+
+def read_doc(st, coll, key):
+    if hasattr(st, 'db'):
+        s = st.db.collection(coll).document(key).get()
+        return s.to_dict() if s.exists else None
+    return st.all(coll).get(key)
+
+
+def tag_added(added, doc, prev, st):
+    """되살린 줄에만 테마 · 업종을 붙인다(이미 있는 줄은 건드리지 않는다). 테마는 그 문서가 쓴 테마 갱신본(theme.date)의 구성으로.
+    그 갱신본이 앞 날짜 문서와 같거나 읽을 수 없으면 앞 날짜 목록의 그 종목 줄에 붙어 있던 테마를 그대로 쓴다. 업종은 앞 날짜 줄의 값."""
+    pt = {}
+    for r in ((prev or {}).get('rows') or []): pt.setdefault(r.get('code'), r)
+    tdate = (doc.get('theme') or {}).get('date'); by = None
+    if tdate and tdate != ((prev or {}).get('theme') or {}).get('date'):
+        try: th = read_doc(st, 'theme_weeks', tdate)
+        except Exception: th = None
+        if th:
+            by = {}
+            for t in (th.get('themes') or []):
+                for s in t.get('stocks') or []:
+                    by.setdefault(s.get('code'), []).append({'r': t.get('rank'), 'n': t.get('name'), 'a': s.get('n') or 0})
+    for v in added:
+        p = pt.get(v['code']) or {}
+        v['themes'] = sorted(by.get(v['code'], []), key=lambda x: x['r'] or 0) if by is not None else json.loads(json.dumps(p.get('themes') or []))
+        v['sector'] = p.get('sector')
+
+
+def carry_fill(st):
+    """이미 쌓인 날짜를 앞에서부터 차례로: 바로 앞 날짜 목록에 있던 종목 가운데 그날 순위에서 밀려 검사받지 못했던 종목을 그 날짜까지의 봉으로 검사해, 통과한 줄만 더한다.
+    이미 저장된 줄의 값은 바꾸지 않는다. 며칠째(streak)는 모든 날짜에 다시 맞춘다. 되살린 종목은 다음 날짜의 검사 대상에 그대로 이어진다.
+    그날 순위는 야후 일봉으로 다시 센다(지난 날짜를 쌓을 때와 같은 방법) — 그 순위로 상위 100 안인 종목은 그날 이미 검사받고 떨어진 것으로 보고 건드리지 않는다."""
+    dates = sorted(st.all('meet_meta').get('dates', {}).get('list', []))
+    S = T.load_site()
+    try: fetch, week_of = load_ls()
+    except RuntimeError as e: raise SystemExit(f"{e} — 저장하지 않고 끝냄")
+    cache = {}; prev = None; pd = None
+    for d in dates:
+        doc = get_day(st, d)
+        if not doc: prev = None; pd = None; continue
+        rows = doc.get('rows') or []; n0 = len(rows); added = []; info = None
+        cand = sorted({r.get('code') for r in ((prev or {}).get('rows') or [])} - {r.get('code') for r in rows}) if prev else []
+        if cand:
+            t0 = time.time()
+            _, _, _, uni = targets(d)
+            chk = [uni[c] for c in cand if c in uni and not uni[c]['volTop'] and not uni[c]['valTop']]
+            cnt = new_counts(); nofetch = 0; nobar = 0
+            for it in chk:
+                it['carry'] = True
+                if it['code'] not in cache: cache[it['code']] = fetch(it['code'])
+                b3 = cache[it['code']]
+                if b3 is None: nofetch += 1; continue
+                got = calc_stock(S, it, b3, d, week_of, [cnt])
+                if got is None: nobar += 1; continue
+                if got:
+                    dn, up = sig_counts(naver_day(it['code'], d), d)
+                    for v in got: v['down'] = dn; v['up'] = up
+                    added += got
+            tag_added(added, doc, prev, st)
+            doc['rows'] = sorted(rows + added, key=lambda r: -(r.get('slopeCur') or 0))
+            info = {'prevDate': pd, 'gone': len(cand), 'wasTop': sum(1 for c in cand if c in uni and (uni[c]['volTop'] or uni[c]['valTop'])),
+                    'notListed': sum(1 for c in cand if c not in uni), 'checked': len(chk), 'noFetch': nofetch, 'noBar': nobar,
+                    'rows': len(added), 'stocks': len({v['code'] for v in added}), 'tf': cnt, 'secs': int(time.time() - t0), 'rankSrc': '야후'}
+            c = doc.setdefault('counts', {})
+            c['carryFill'] = info; c['rows'] = len(doc['rows']); c['stocks'] = len({r['code'] for r in doc['rows']})
+            c['thin'] = sum(1 for r in doc['rows'] if r.get('thin'))
+            if isinstance(c.get('final'), dict): c['final']['all'] = len(doc['rows']); c['final']['thin'] = c['thin']
+        sc = streak(doc, prev, pd)
+        st.put('meet_days', d, doc)
+        if info:
+            print(f"{d} 이어 검사: 앞 날짜({pd}) 목록에 있다가 빠진 종목 {info['gone']}개 → 그날 상위 100 안(이미 검사받고 떨어짐) {info['wasTop']}개 · 종목 목록에 없음 {info['notListed']}개 · 검사 {info['checked']}개"
+                  f" (봉 못 받음 {nofetch} · 그날 봉 없음 {nobar}) → 되살린 줄 {info['rows']} (종목 {info['stocks']}) / 줄 {n0} → {len(doc['rows'])} / 거래 줄어듦 줄 {doc['counts']['thin']} / {info['secs']}초", flush=True)
+        else:
+            print(f"{d} 이어 검사: {'앞 날짜 없음' if not prev else '앞 날짜 목록에 있다가 빠진 종목 없음'} / 줄 {n0}", flush=True)
+        print(f"  앞 날짜 {pd or '없음'} 와 비교: " + streak_line(sc), flush=True)
+        prev = doc; pd = d
+    st.close()
+
+
 def new_counts(): return {tf: {k: 0 for k in STAGES} for tf, _, _ in TFS}
 
 
@@ -493,6 +588,7 @@ def calc_stock(S, it, bars3, day, week_of, counts):
         if v:
             v.update({'code': it['code'], 'name': it['name'], 'market': it['market'], 'tf': tf,
                       'volTop': bool(it.get('volTop')), 'valTop': bool(it.get('valTop')), 'volRank': it.get('volRank'), 'valRank': it.get('valRank'),
+                      'thin': not it.get('volTop') and not it.get('valTop'),      # 거래 줄어듦: 그날 거래량 상위에도 거래대금 상위에도 들지 못했지만 앞 날짜 목록에 있어 이어 검사한 종목
                       'vol': it.get('vol'), 'val': it.get('val')})                # 그날 거래량(주) · 거래대금(원) — 화면 정렬용
             got.append(v)
     for v in got: v['with'] = [o['tf'] for o in got if o is not v]
@@ -572,6 +668,10 @@ def main():
         st.close()
         return
 
+    if "--carry" in a:                                    # 이미 쌓인 날짜에, 앞 날짜 목록에 있다가 순위에서 밀려 빠졌던 종목을 되살린다 (앞 날짜부터 차례로)
+        carry_fill(T.FileStore(dry) if dry else T.FireStore())
+        return
+
     if "--tag" in a:                                      # 이미 쌓인 날짜 것에 테마 · 업종만 붙인다
         st = T.FileStore(dry) if dry else T.FireStore()
         dates = st.all('meet_meta').get('dates', {}).get('list', [])
@@ -589,7 +689,7 @@ def main():
         print(f"{d} " + tag_line(c), flush=True)
         return
 
-    items, day, live = targets(day)
+    items, day, live, uni = targets(day)
     nowk = _dt.datetime.now(_KST)
     if live and day == nowk.strftime("%Y%m%d") and nowk.strftime("%H%M") < "2000":
         print(f"저녁 8시 전이라 {day} 봉이 아직 끝나지 않음 — 저장하지 않고 끝냄"); return
@@ -599,6 +699,12 @@ def main():
     if day in dates and not redo:
         print(f"{day} 자료가 이미 있음 — 건너뜀"); return
 
+    pd = max([d for d in dates if d < day], default=None)  # 바로 앞에 쌓인 날짜: 그 목록에 걸려 있던 종목은 그날 순위와 상관없이 같이 검사한다
+    prev = get_day(st, pd) if pd else None
+    ntop = len(items)
+    carry, lost = carry_items(prev, [x['code'] for x in items], uni)
+    items = items + carry
+
     S = T.load_site()
     try: fetch, week_of = load_ls()
     except RuntimeError as e: raise SystemExit(f"{e} — 저장하지 않고 끝냄")
@@ -606,12 +712,12 @@ def main():
     with ThreadPoolExecutor(max_workers=4) as ex:
         nav = list(ex.map(lambda it: naver_day(it['code'], day), items))
 
-    call = new_counts(); cvol = new_counts(); cval = new_counts()      # 단계 건수: 합친 대상 / 거래량 상위 / 거래대금 상위
+    call = new_counts(); cvol = new_counts(); cval = new_counts(); ccar = new_counts()   # 단계 건수: 합친 대상 / 거래량 상위 / 거래대금 상위 / 앞 날짜 목록에서 이어 검사
     rows = []; nofetch = 0; nobar = 0; t0 = time.time()
     for it, d1 in zip(items, nav):                        # LS 호출 한도 때문에 하나씩 차례로
         b3 = fetch(it['code'])
         if b3 is None: nofetch += 1; continue
-        got = calc_stock(S, it, b3, day, week_of, [call] + ([cvol] if it['volTop'] else []) + ([cval] if it['valTop'] else []))
+        got = calc_stock(S, it, b3, day, week_of, [ccar] if it.get('carry') else [call] + ([cvol] if it['volTop'] else []) + ([cval] if it['valTop'] else []))
         if got is None: nobar += 1; continue
         if got:
             dn, up = sig_counts(d1, day)                  # 지난 40거래일 · 그날 종가의 위아래 10% 안에서 나온 신호만
@@ -627,26 +733,25 @@ def main():
     nvol = sum(1 for x in items if x['volTop']); nval = sum(1 for x in items if x['valTop']); nboth = sum(1 for x in items if x['volTop'] and x['valTop'])
     final = {'all': len(rows), 'vol': sum(1 for r in rows if r['volTop']), 'val': sum(1 for r in rows if r['valTop']),
              'volOnly': sum(1 for r in rows if r['volTop'] and not r['valTop']), 'valOnly': sum(1 for r in rows if r['valTop'] and not r['volTop']),
-             'both': sum(1 for r in rows if r['volTop'] and r['valTop'])}
+             'both': sum(1 for r in rows if r['volTop'] and r['valTop']), 'thin': sum(1 for r in rows if r.get('thin'))}
     doc = {'date': day, 'updatedAt': now, 'rows': rows,
-           'counts': {'target': len(items), 'targetVol': nvol, 'targetVal': nval, 'targetBoth': nboth, 'noFetch': nofetch, 'noBar': nobar,
+           'counts': {'target': ntop, 'carry': len(carry), 'carryLost': lost, 'thin': final['thin'], 'tfCarry': ccar, 'targetVol': nvol, 'targetVal': nval, 'targetBoth': nboth, 'noFetch': nofetch, 'noBar': nobar,
                       'tf': call, 'tfVol': cvol, 'tfVal': cval, 'final': final, 'rows': len(rows),
                       'stocks': len({r['code'] for r in rows}), 'secs': secs, 'volSrc': '네이버' if live else '야후'}}
     try: tagc = attach(doc, st)
     except Exception: tagc = None
-    pd = max([d for d in dates if d < day], default=None)  # 바로 앞에 쌓인 날짜와 비교해 신규 · 중복(streak)을 줄마다 넣는다
-    sc = streak(doc, get_day(st, pd) if pd else None, pd)
+    sc = streak(doc, prev, pd)                             # 바로 앞에 쌓인 날짜와 비교해 신규 · 중복(streak)을 줄마다 넣는다
     st.put('meet_days', day, doc)
     dates = sorted(set(dates + [day]))
     st.put('meet_meta', 'dates', {'list': dates})
     st.put('meet_meta', 'state', {'updatedAt': now, 'lastDate': dates[-1]})
     st.close()
-    print(f"{day} 저장: 대상 {len(items)} (거래량 상위 {nvol} · 거래대금 상위 {nval} · 겹침 {nboth}) / 봉 못 받음 {nofetch} / 그날 봉 없음 {nobar} / 통과 줄 {len(rows)} (종목 {doc['counts']['stocks']}) / 순위 출처 {doc['counts']['volSrc']}", flush=True)
-    print(f"  최종 줄: 전체 {final['all']} / 거래량 상위 {final['vol']} / 거래대금 상위 {final['val']} / 거래량 상위만 {final['volOnly']} / 거래대금 상위만 {final['valOnly']} / 겹침 {final['both']}", flush=True)
+    print(f"{day} 저장: 대상 {ntop} (거래량 상위 {nvol} · 거래대금 상위 {nval} · 겹침 {nboth}) + 앞 날짜 목록에서 이어 검사 {len(carry)} / 봉 못 받음 {nofetch} / 그날 봉 없음 {nobar} / 통과 줄 {len(rows)} (종목 {doc['counts']['stocks']}) / 순위 출처 {doc['counts']['volSrc']}", flush=True)
+    print(f"  최종 줄: 전체 {final['all']} / 거래량 상위 {final['vol']} / 거래대금 상위 {final['val']} / 거래량 상위만 {final['volOnly']} / 거래대금 상위만 {final['valOnly']} / 겹침 {final['both']} / 거래 줄어듦 {final['thin']}", flush=True)
     print("  " + (tag_line(tagc) if tagc else "테마 · 업종 붙이기: 실패(나머지는 그대로 쌓음)"), flush=True)
     print(f"  앞 날짜 {pd or '없음'} 와 비교: " + streak_line(sc), flush=True)
     name = {'60': '60분봉', 'D': '일봉', 'W': '주봉'}
-    for label, cs in (("합친 대상", call), ("거래량 상위", cvol), ("거래대금 상위", cval)):
+    for label, cs in (("합친 대상", call), ("거래량 상위", cvol), ("거래대금 상위", cval), ("앞 날짜 목록에서 이어 검사", ccar)):
         for tf, _, _ in TFS:
             c = cs[tf]
             print(f"  [{label}] {name[tf]}: 계산 {c['calc']} → 흐린 선 있음 {c['past']} → 목표가가 두 시작가보다 높음 {c['above']} → 30% 이상 남음 {c['pct30']}"
