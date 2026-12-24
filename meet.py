@@ -33,6 +33,7 @@ JOIN-CHART 녹색선 만남 — 평일 밤, 그날 테마 갱신(theme.yml, 밤 
   기울기(하루 %) = 봉당 기울기 ÷ 그 선의 시작 가격 × 100 × 하루 봉 수 (60분봉 = 최근 20거래일의 하루 봉 수 가운데값, 일봉 1, 주봉 1/5)
   위험선(dn_target)과 현재가가 위험선보다 몇 % 위인지,
   그 위험선이 교차점에서 나온 진짜 선인지(riskReal — 선이 없어 변동성으로 구한 값이 들어간 줄은 False),
+  위험선 바로 아래의 다음 위험선(risk2 — 교차점 가운데 위험선보다 낮은 것 중 가장 높은 값. 없으면 None. 화면이 위험선이 깨졌을 때 보여 준다),
   세 봉의 판정(judge = {'60': · 'D': · 'W':} 각각 'up' 상방 · 'dn' 하방 · 'flat' 중립 · 계산이 없으면 None — 통과 조건 ⑤와 같은 함수의 결과, 회원용 웹이 탭마다 보여 주는 판정),
   2일선 하향 신호 횟수(down) · 상향 모양 횟수(up) — 지난 40거래일 안에서, 신호 봉의 2일선 값이 기준 가격(그 목록 날짜의 일봉 종가)의 위아래 10% 안인 것만 센다
   (신호 정의는 아래 signal_days · shape_days — 지운 메뉴 "2일선 하향 조건" · "상향 모양"이 쓰던 것 그대로, 네이버 일봉. 60분봉 · 일봉 · 주봉 어느 줄이든 일봉으로 센다),
@@ -306,6 +307,19 @@ def judge3(blks):
         try: out[tf] = judge(pj, b.get('draws')) if pj else None
         except Exception: out[tf] = None
     return out
+
+
+LOWER = {'W': 'D', 'D': '60', '60': None}      # 위험선을 끌어오는 한 칸 아래 봉
+
+
+def next_risk(blks, tf, risk, real):
+    """위험선 바로 아래의 다음 위험선(교차점). 위험선이 진짜 선이 아니거나 그 아래에 교차점이 없으면 None.
+    후보: 그 봉의 하방 교차점 전부(all_risks). 위험선을 한 칸 아래 봉에서 끌어온 줄(risk_src '60분')은 그 아래 봉의 교차점들."""
+    if not real or risk is None: return None
+    b = blks.get(tf) if isinstance(blks.get(tf), dict) else {}
+    src = blks.get(LOWER[tf]) if (b.get('risk_src') == '60분' and LOWER.get(tf)) else b
+    ys = [float(r['yc']) for r in ((src or {}).get('all_risks') or []) if r.get('yc') and float(r['yc']) < float(risk) - 0.01]
+    return round(max(ys), 2) if ys else None
 
 
 def meet_one(raw, blk, bpd):
@@ -702,7 +716,10 @@ def calc_stock(S, it, bars3, day, week_of, counts):
                       'vol': it.get('vol'), 'val': it.get('val')})                # 그날 거래량(주) · 거래대금(원) — 화면 정렬용
             got.append(v)
     j3 = judge3(blks) if got else None
-    for v in got: v['with'] = [o['tf'] for o in got if o is not v]; v['judge'] = j3
+    for v in got:
+        v['with'] = [o['tf'] for o in got if o is not v]; v['judge'] = j3
+        try: v['risk2'] = next_risk(blks, v['tf'], v.get('risk'), v.get('riskReal'))
+        except Exception: v['risk2'] = None
     return got
 
 

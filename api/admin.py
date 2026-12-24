@@ -4,6 +4,7 @@
 #  GET  /api/admin?view=green&date=YYYYMMDD → 녹색선 아래 종목 (green.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
 #  GET  /api/admin?view=meet&date=YYYYMMDD → 녹색선 만남 (meet.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
 #  GET  /api/admin?view=nxt&date=YYYYMMDD → NXT (nxt.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
+#  GET  /api/admin?view=meetpx&date=YYYYMMDD → 녹색선 만남 그 날짜 목록 종목의 현재가 (네이버 종목별 시세. 정규장 시간에만 받고, 저장하지 않는다)
 #  POST /api/admin {uid, action}          action: approve(승인 30일) / extend(연장 +30일) / suspend(정지) / unsuspend(해제)
 #  POST /api/admin {uid, action:'memo', memo}        회원 메모 저장 (입금자명 등)
 #  POST /api/admin {uid, action:'setexp', date}      만료일 직접 지정 (YYYY-MM-DD, 한국 날짜의 그날 끝까지)
@@ -95,6 +96,40 @@ def _nxt(date):
     out.update({'date':date,'doc':s.to_dict() if s.exists else None})
     return out
 
+def _meetpx(date):
+    """녹색선 만남 목록 종목의 현재가와 전일 대비 % (네이버 종목별 시세, 50종목씩 나눠 받는다). 아무것도 저장하지 않는다.
+    정규장 시간(한국 평일 09:00 ~ 15:30)이 아니면 받지 않고 closed 만 돌려준다.
+    돌려주는 값: at = 받은 시각(HH:MM:SS), today = 오늘 날짜, tday = 받은 시세의 체결 날짜(휴장일이면 today 와 다르다), px = {종목코드: {p: 현재가, chg: 전일 대비 %}}"""
+    import json, collections, urllib.request
+    from concurrent.futures import ThreadPoolExecutor
+    n=_auth.now().astimezone(_auth._KST)
+    out={'date':'','at':n.strftime("%H:%M:%S"),'today':n.strftime("%Y-%m-%d"),'tday':'','closed':False,'px':{}}
+    if n.weekday()>=5 or not ("0900"<=n.strftime("%H%M")<="1530"):
+        out['closed']=True; return out
+    db=_auth.db()
+    d=db.collection('meet_meta').document('dates').get()
+    dates=sorted((d.to_dict() or {}).get('list') or []) if d.exists else []
+    if not dates: return out
+    if date not in dates: date=dates[-1]
+    s=db.collection('meet_days').document(date).get()
+    codes=sorted({str(r.get('code')) for r in ((s.to_dict() or {}).get('rows') or []) if re.match(r'^[0-9A-Z]{6}$',str(r.get('code') or ''))})
+    out['date']=date
+    def one(part):
+        rq=urllib.request.Request('https://polling.finance.naver.com/api/realtime/domestic/stock/'+','.join(part),
+                                  headers={'User-Agent':'Mozilla/5.0','Referer':'https://m.stock.naver.com/'})
+        with urllib.request.urlopen(rq,timeout=6) as r: return json.loads(r.read().decode('utf-8')).get('datas') or []
+    parts=[codes[i:i+50] for i in range(0,len(codes),50)]
+    with ThreadPoolExecutor(max_workers=4) as ex: got=list(ex.map(one,parts))     # 하나라도 못 받으면 오류로 끝난다(화면이 "받기 실패"로 적고 마지막 값을 둔다)
+    num=lambda x: float(str(x).replace(',',''))
+    days=collections.Counter()
+    for part in got:
+        for x in part:
+            try: out['px'][str(x['itemCode'])]={'p':num(x['closePrice']),'chg':num(x['fluctuationsRatio'])}
+            except Exception: continue
+            days[str(x.get('localTradedAt') or '')[:10]]+=1
+    out['tday']=days.most_common(1)[0][0] if days else ''
+    return out
+
 class handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
@@ -103,6 +138,7 @@ class handler(BaseHTTPRequestHandler):
             if view=='green': return _auth.send_json(self,200,_green((q.get('date') or [''])[0]))
             if view=='meet': return _auth.send_json(self,200,_meet((q.get('date') or [''])[0]))
             if view=='nxt': return _auth.send_json(self,200,_nxt((q.get('date') or [''])[0]))
+            if view=='meetpx': return _auth.send_json(self,200,_meetpx((q.get('date') or [''])[0]))
             rows=[]; n=_auth.now(); today=n.astimezone(_auth._KST).date()
             for s in _auth.db().collection('users').stream():
                 u=s.to_dict(); exp=u.get('expiresAt')
