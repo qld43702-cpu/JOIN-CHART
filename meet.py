@@ -13,6 +13,8 @@ JOIN-CHART 녹색선 만남 — 평일 밤, 그날 테마 갱신(theme.yml, 밤 
   python meet.py --sig              이미 쌓인 모든 날짜의 줄에 하향 · 상방 횟수(down · up)만 다시 채운다 (네이버 일봉만 받고 다른 값은 그대로)
   python meet.py --carry            이미 쌓인 날짜를 앞에서부터 차례로: 앞 날짜 목록에 있다가 그날 순위에서 밀려 검사받지 못했던 종목을 그 날짜까지의 봉으로 검사해 통과한 줄만 더한다
                                     (이미 저장된 줄의 값은 그대로. 며칠째는 모든 날짜에 다시 맞춘다)
+  python meet.py --fix              이미 쌓인 모든 날짜의 줄에 진짜 선 구분(riskReal) · 세 봉 판정(judge) · 고정 위험선(fixRisk · fixDate · fixPct)을 채운다
+                                    (목록에 걸린 종목의 봉을 다시 받아 날짜마다 그 날짜까지의 봉으로 계산한다. 다른 값은 그대로)
 
 무엇을 찾는가
   화면의 두 녹색선(진한 선 · 흐린 선)이 모두 위로 향하고, 그 끝인 상승 목표가까지 아직 많이 남은 종목.
@@ -30,6 +32,8 @@ JOIN-CHART 녹색선 만남 — 평일 밤, 그날 테마 갱신(theme.yml, 밤 
 함께 쌓는 값
   기울기(하루 %) = 봉당 기울기 ÷ 그 선의 시작 가격 × 100 × 하루 봉 수 (60분봉 = 최근 20거래일의 하루 봉 수 가운데값, 일봉 1, 주봉 1/5)
   위험선(dn_target)과 현재가가 위험선보다 몇 % 위인지,
+  그 위험선이 교차점에서 나온 진짜 선인지(riskReal — 선이 없어 변동성으로 구한 값이 들어간 줄은 False),
+  세 봉의 판정(judge = {'60': · 'D': · 'W':} 각각 'up' 상방 · 'dn' 하방 · 'flat' 중립 · 계산이 없으면 None — 통과 조건 ⑤와 같은 함수의 결과, 회원용 웹이 탭마다 보여 주는 판정),
   2일선 하향 신호 횟수(down) · 상향 모양 횟수(up) — 지난 40거래일 안에서, 신호 봉의 2일선 값이 기준 가격(그 목록 날짜의 일봉 종가)의 위아래 10% 안인 것만 센다
   (신호 정의는 아래 signal_days · shape_days — 지운 메뉴 "2일선 하향 조건" · "상향 모양"이 쓰던 것 그대로, 네이버 일봉. 60분봉 · 일봉 · 주봉 어느 줄이든 일봉으로 센다),
   거래량 상위인지 · 거래대금 상위인지와 시장 안에서의 각 순위, 그날 거래량(vol, 주) · 거래대금(val, 원) — 화면의 정렬 단추가 쓴다.
@@ -47,6 +51,9 @@ JOIN-CHART 녹색선 만남 — 평일 밤, 그날 테마 갱신(theme.yml, 밤 
 신규 · 중복 (이 메뉴만): 그날 목록을 바로 앞에 쌓인 날짜의 목록과 비교해 줄마다 streak 를 넣는다(비교 단위 = 종목).
     앞 날짜에 어느 봉으로도 없던 종목 = 1(신규), 어느 봉으로든 있던 종목 = 앞 날짜 값 + 1(오늘을 포함해 연속으로 목록에 든 거래일 수).
     한 종목의 여러 줄은 모두 같은 값. 중복 종목인데 그 봉으로는 앞 날짜에 없던 줄은 tfNew = True("봉 추가"). 통과 조건과 다른 값은 그대로다.
+고정 위험선 (이 메뉴만): 줄(종목 + 봉)마다, 그 줄이 목록에 이어서 걸려 있는 동안의 첫날 위험선을 fixRisk 로 쌓고 날마다 그대로 이어 간다(fixDate = 잡은 날짜).
+    앞 날짜 목록에 그 줄이 없었으면(새로 걸렸거나, 빠졌다가 다시 걸렸으면) 그날 값으로 새로 잡는다. 진짜 선(riskReal)만 쓴다 — 첫날에 진짜 선이 없던 줄은 그 뒤 처음 선이 생긴 날의 값.
+    fixPct = 그날 종가가 고정 위험선보다 몇 % 위인지(아래면 음수). 오늘 다시 계산한 위험선(risk · riskPct)은 그대로 따로 쌓는다.
 저장(Firestore): meet_days/{YYYYMMDD} / meet_meta/dates · state.  통과한 줄만 쌓는다(한 줄 = 종목 + 봉 종류). 단계별 건수는 counts 에.
 기록(log)에는 건수만 찍는다 — 종목명·종목코드는 찍지 않는다.
 """
@@ -280,6 +287,27 @@ def line_of(blk):
     return mi, float(mp), (float(pj['up_target']) - float(mp)) / max(1, (total - 1) - mi)
 
 
+def risk_kind(blk):
+    """그 봉의 위험선(dn_target)과, 그것이 교차점에서 나온 진짜 선인가. 계산이 없으면 None
+    (api/analyze.py build_projection: 위험선 값이 있고 현재가보다 낮으면 그 값, 아니면 변동성으로 구한 값. 끝에 현재가의 40% 를 바닥으로 둔다)"""
+    pj = blk.get('projection') if isinstance(blk, dict) else None
+    if not pj or not pj.get('dn_target') or not blk.get('chart'): return None
+    dn = float(pj['dn_target']); cur = float(blk['chart'][-1]['c'])
+    rk = blk['risks'][0].get('yc') if blk.get('risks') else None
+    return dn, bool(rk and 0 < rk < cur and abs(dn - round(float(rk), 2)) < 0.01)
+
+
+def judge3(blks):
+    """세 봉의 판정: {'60': · 'D': · 'W':} 각각 'up' · 'dn' · 'flat', 계산이 없으면 None"""
+    out = {}
+    for tf, _, _ in TFS:
+        b = blks.get(tf) if isinstance(blks, dict) else None
+        pj = b.get('projection') if isinstance(b, dict) else None
+        try: out[tf] = judge(pj, b.get('draws')) if pj else None
+        except Exception: out[tf] = None
+    return out
+
+
 def meet_one(raw, blk, bpd):
     """한 종목 · 한 봉 종류. 돌려주는 값: (지나간 단계들, 끝까지 통과했으면 줄 · 아니면 None)"""
     done = []
@@ -308,9 +336,11 @@ def meet_one(raw, blk, bpd):
     total = n + (pj.get('fut') or 63)
     sp = (up - pp) / max(1, (total - 1) - a)                                          # 흐린 선의 봉당 기울기
     dn = float(pj['dn_target']) if pj.get('dn_target') else None
+    rk = risk_kind(blk)
     return done, {'close': cur, 'target': round(up, 2), 'remainPct': round((up / cur - 1) * 100, 2),
                   'slopeCur': round(sc / mp * 100 * bpd, 4) if mp > 0 else None, 'slopePast': round(sp / pp * 100 * bpd, 4) if pp > 0 else None,
                   'risk': None if dn is None else round(dn, 2), 'riskPct': None if not dn else round((cur / dn - 1) * 100, 2),
+                  'riskReal': rk[1] if rk else None,
                   'mainAt': at(mi), 'mainPrice': round(mp, 2), 'pastAt': at(a), 'pastPrice': round(pp, 2)}
 
 
@@ -478,6 +508,85 @@ def streak_line(c):
     return f"신규 {c['new']}줄({c['newStocks']}종목) · 중복 {c['dup']}줄({c['dupStocks']}종목) · 봉 추가 {c['tfNew']}줄" + ''.join(f" · {k}일째 {v}줄" for k, v in c['dist'].items())
 
 
+# ───────────── 고정 위험선 ─────────────
+def fixed(doc, prev, pdate):
+    """줄(종목 + 봉)마다 고정 위험선을 넣는다: 그 줄이 목록에 이어서 걸려 있는 동안의 첫날 위험선(진짜 선만). fixDate = 잡은 날짜.
+    앞 날짜 목록(prev)에 그 줄이 있고 이미 잡혀 있으면 그대로 이어 가고, 아니면 그날 위험선이 진짜 선일 때 그 값으로 잡는다(아니면 비워 둔다).
+    fixPct = 그날 종가가 고정 위험선보다 몇 % 위인지(아래면 음수).
+    돌려주는 값: 건수 {rows, fixed(잡힌 줄), new(그날 잡은 줄), below(종가가 고정 위험선 아래), noLine(진짜 선이 없는 줄), unknown(구분을 못 한 줄), allUp(세 봉 판정이 모두 상방)}"""
+    p = {(r.get('code'), r.get('tf')): r for r in ((prev or {}).get('rows') or [])}
+    rows = doc.get('rows') or []; day = doc.get('date')
+    for r in rows:
+        q = p.get((r.get('code'), r.get('tf')))
+        if q and q.get('fixRisk') is not None:
+            r['fixRisk'] = q['fixRisk']; r['fixDate'] = q.get('fixDate')
+        elif r.get('riskReal') is True and r.get('risk') is not None:
+            r['fixRisk'] = r['risk']; r['fixDate'] = day
+        else:
+            r['fixRisk'] = None; r['fixDate'] = None
+        fr = r['fixRisk']; cl = r.get('close')
+        r['fixPct'] = round((cl / fr - 1) * 100, 2) if (fr and cl) else None
+    up3 = lambda r: isinstance(r.get('judge'), dict) and all(r['judge'].get(tf) == 'up' for tf, _, _ in TFS)
+    c = {'rows': len(rows), 'fixed': sum(1 for r in rows if r['fixRisk'] is not None), 'new': sum(1 for r in rows if r['fixRisk'] is not None and r['fixDate'] == day),
+         'below': sum(1 for r in rows if r['fixRisk'] is not None and r.get('close') is not None and r['close'] < r['fixRisk']),
+         'noLine': sum(1 for r in rows if r.get('riskReal') is False), 'unknown': sum(1 for r in rows if r.get('riskReal') is None),
+         'allUp': sum(1 for r in rows if up3(r)), 'prevDate': pdate if prev else None}
+    doc.setdefault('counts', {})['fix'] = c
+    return c
+
+
+def fixed_line(c):
+    return (f"고정 위험선: 줄 {c['rows']} 가운데 잡힌 줄 {c['fixed']} (그날 잡은 줄 {c['new']}) · 종가가 고정 위험선 아래 {c['below']} · 진짜 선이 없는 줄 {c['noLine']}"
+            f" · 구분 못 한 줄 {c['unknown']} · 세 봉 판정이 모두 상방 {c['allUp']}")
+
+
+def fix_fill(st):
+    """이미 쌓인 모든 날짜의 줄에 진짜 선 구분 · 세 봉 판정 · 고정 위험선을 채운다. 목록에 걸린 종목의 봉을 한 번씩 받아, 날짜마다 그 날짜까지의 봉으로 계산한다.
+    다시 계산한 위험선이 저장된 값과 다르면 그 줄의 구분은 비워 둔다(저장된 값은 바꾸지 않는다). 다른 값은 그대로."""
+    dates = sorted(st.all('meet_meta').get('dates', {}).get('list', []))
+    docs = {d: get_day(st, d) for d in dates}
+    mkt = {}
+    for doc in docs.values():
+        for r in ((doc or {}).get('rows') or []): mkt[r.get('code')] = r.get('market')
+    S = T.load_site()
+    try: fetch, week_of = load_ls()
+    except RuntimeError as e: raise SystemExit(f"{e} — 저장하지 않고 끝냄")
+    t0 = time.time(); cache = {}
+    for c in sorted(mkt): cache[c] = fetch(c)                # LS 호출 한도 때문에 하나씩 차례로
+    nofetch = sum(1 for v in cache.values() if v is None)
+    print(f"봉 받기: {len(mkt)}종목 · 못 받음 {nofetch} · {int(time.time() - t0)}초", flush=True)
+    if nofetch > len(mkt) * 0.1: raise SystemExit("봉을 받지 못한 종목이 많음 — 저장하지 않고 끝냄")
+    prev = None; pd = None
+    for d in dates:
+        doc = docs[d]
+        if not doc: prev = None; pd = None; continue
+        by = {}
+        for r in (doc.get('rows') or []): by.setdefault(r.get('code'), []).append(r)
+        nocalc = 0; diff = 0
+        for code, rs in by.items():
+            b3 = cache.get(code); blks = None
+            if b3:
+                wk, dy, h1 = upto(b3[0], b3[1], b3[2], d, week_of)
+                if dy and dy[-1]['d'] == d:
+                    try: blks = site(S, wk, dy, h1, mkt[code])
+                    except Exception: blks = None
+            if blks is None: nocalc += len(rs)
+            j3 = judge3(blks) if blks else None
+            for r in rs:
+                r['judge'] = j3; real = None
+                k = risk_kind(blks[r.get('tf')]) if blks else None
+                if k and r.get('risk') is not None:
+                    if abs(k[0] - float(r['risk'])) < 0.011: real = k[1]
+                    else: diff += 1
+                r['riskReal'] = real
+        fc = fixed(doc, prev, pd)
+        doc['counts']['fixFill'] = {'noCalc': nocalc, 'diff': diff}
+        st.put('meet_days', d, doc)
+        print(f"{d} 채우기: 계산 못 한 줄 {nocalc} · 다시 계산한 위험선이 저장값과 다른 줄 {diff} / " + fixed_line(fc), flush=True)
+        prev = doc; pd = d
+    st.close()
+
+
 # ───────────── 앞 날짜 목록에서 이어 검사 ─────────────
 def carry_items(prev, have, uni):
     """바로 앞 날짜 목록에 걸려 있던 종목 가운데 그날 대상(거래량 상위 · 거래대금 상위)에 들지 못한 종목. 그날 순위와 상관없이 같이 검사한다.
@@ -557,6 +666,7 @@ def carry_fill(st):
             c['thin'] = sum(1 for r in doc['rows'] if r.get('thin'))
             if isinstance(c.get('final'), dict): c['final']['all'] = len(doc['rows']); c['final']['thin'] = c['thin']
         sc = streak(doc, prev, pd)
+        fixed(doc, prev, pd)
         st.put('meet_days', d, doc)
         if info:
             print(f"{d} 이어 검사: 앞 날짜({pd}) 목록에 있다가 빠진 종목 {info['gone']}개 → 그날 상위 100 안(이미 검사받고 떨어짐) {info['wasTop']}개 · 종목 목록에 없음 {info['notListed']}개 · 검사 {info['checked']}개"
@@ -591,7 +701,8 @@ def calc_stock(S, it, bars3, day, week_of, counts):
                       'thin': not it.get('volTop') and not it.get('valTop'),      # 거래 줄어듦: 그날 거래량 상위에도 거래대금 상위에도 들지 못했지만 앞 날짜 목록에 있어 이어 검사한 종목
                       'vol': it.get('vol'), 'val': it.get('val')})                # 그날 거래량(주) · 거래대금(원) — 화면 정렬용
             got.append(v)
-    for v in got: v['with'] = [o['tf'] for o in got if o is not v]
+    j3 = judge3(blks) if got else None
+    for v in got: v['with'] = [o['tf'] for o in got if o is not v]; v['judge'] = j3
     return got
 
 
@@ -672,6 +783,10 @@ def main():
         carry_fill(T.FileStore(dry) if dry else T.FireStore())
         return
 
+    if "--fix" in a:                                      # 이미 쌓인 모든 날짜의 줄에 진짜 선 구분 · 세 봉 판정 · 고정 위험선을 채운다
+        fix_fill(T.FileStore(dry) if dry else T.FireStore())
+        return
+
     if "--tag" in a:                                      # 이미 쌓인 날짜 것에 테마 · 업종만 붙인다
         st = T.FileStore(dry) if dry else T.FireStore()
         dates = st.all('meet_meta').get('dates', {}).get('list', [])
@@ -741,6 +856,7 @@ def main():
     try: tagc = attach(doc, st)
     except Exception: tagc = None
     sc = streak(doc, prev, pd)                             # 바로 앞에 쌓인 날짜와 비교해 신규 · 중복(streak)을 줄마다 넣는다
+    fc = fixed(doc, prev, pd)                              # 줄마다 고정 위험선(그 줄이 이어서 걸려 있는 동안의 첫날 위험선)을 넣는다
     st.put('meet_days', day, doc)
     dates = sorted(set(dates + [day]))
     st.put('meet_meta', 'dates', {'list': dates})
@@ -750,6 +866,7 @@ def main():
     print(f"  최종 줄: 전체 {final['all']} / 거래량 상위 {final['vol']} / 거래대금 상위 {final['val']} / 거래량 상위만 {final['volOnly']} / 거래대금 상위만 {final['valOnly']} / 겹침 {final['both']} / 거래 줄어듦 {final['thin']}", flush=True)
     print("  " + (tag_line(tagc) if tagc else "테마 · 업종 붙이기: 실패(나머지는 그대로 쌓음)"), flush=True)
     print(f"  앞 날짜 {pd or '없음'} 와 비교: " + streak_line(sc), flush=True)
+    print("  " + fixed_line(fc), flush=True)
     name = {'60': '60분봉', 'D': '일봉', 'W': '주봉'}
     for label, cs in (("합친 대상", call), ("거래량 상위", cvol), ("거래대금 상위", cval), ("앞 날짜 목록에서 이어 검사", ccar)):
         for tf, _, _ in TFS:

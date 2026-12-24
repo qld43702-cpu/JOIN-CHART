@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1798021690 -->
+<!-- BUILD:1798082992 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -163,7 +163,7 @@ th.c-memo,td.c-memo{width:100%}
 #page-nxt .nx-info span span{color:#4A5A6B;font-size:14px;margin-right:6px}
 #page-meet .mt-box{overflow-x:auto;background:#fff;border:1px solid #DDE4EB;border-radius:12px}
 #page-meet table{width:100%;min-width:1240px;table-layout:fixed;border-collapse:collapse;font-size:17px;font-variant-numeric:tabular-nums}
-#page-meet th,#page-meet td{height:auto;padding:11px 10px;border-bottom:1px solid #E3E8EE;white-space:nowrap;line-height:1.35}
+#page-meet th,#page-meet td{height:auto;padding:11px 7px;border-bottom:1px solid #E3E8EE;white-space:nowrap;line-height:1.35}
 #page-meet .mt-head{position:sticky;top:0;z-index:5;overflow:hidden;background:#EEF2F6;border:1px solid #DDE4EB;border-bottom:1px solid #CFD8E1;border-radius:12px 12px 0 0;margin-bottom:12px}
 #page-meet .mt-head th{border-bottom:0}
 /* .content 는 overflow:auto 라 스크롤 상자로 잡혀서(실제로는 창이 스크롤된다) 그 안의 머리줄이 화면에 붙지 않는다. 이 메뉴가 떠 있을 때만 푼다. */
@@ -176,6 +176,13 @@ th.c-memo,td.c-memo{width:100%}
 #page-meet .mt-b{font-weight:700}
 #page-meet .mt-dim{color:#5C6B7D}
 #page-meet .mt-red{color:#B42318;font-weight:700}
+#page-meet .mt-faint{color:#A3AEBA}
+#page-meet .mt-sub{font-size:13px;color:#5C6B7D}
+#page-meet .mt-below{font-size:13px;color:#B42318;font-weight:700;white-space:nowrap}
+#page-meet .mt-jd{font-size:14px}
+#page-meet .mt-jd span{white-space:nowrap}
+#page-meet .mt-jf{color:#7A8794}
+#page-meet td .mt-add{white-space:nowrap}
 #page-meet td.mt-wrap{white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
 #page-meet .mt-hd{margin:0 0 8px;font-size:18px;font-weight:700;color:#1a2a3a;display:flex;align-items:center;gap:10px}
 #page-meet .mt-pill{padding:3px 12px;border-radius:14px}
@@ -707,7 +714,10 @@ var MT_MK={'코스피':'P','코스닥':'D'};
 // 대상 종목 = 저장된 모든 날짜의 목록에 한 번이라도 걸린 종목. MT.am.past = 이 목록에는 없지만 그 전 목록에 걸렸던 종목들(있을 때만) — 테마 등락률 · 단추의 종목 수에 같이 들고, 테마 단추를 누르면 표 아래에 따로 보인다.
 var MT_SORT='risk';
 // 칸 폭(%) — 신규 표와 중복 표가 같은 폭을 써서 세로로 줄이 맞는다
-var MT_W=[12.0625,8.5625,3.5625,11.0625,4.5625,4.0625,6.0625,6.5625,7.0625,6.0625,6.5625,6.0625,3.5625,3.5625,5.0625,5.0625];
+var MT_W=[9.8,7,2.8,9.7,3.6,3.6,4.9,5.8,6.2,5,8.6,6,4.8,8.6,2.9,2.9,3.9,3.9];
+// 고정 위험선(r.fixRisk · fixDate · fixPct): meet.py 가 줄마다 쌓은, 그 줄이 목록에 이어서 걸려 있는 동안의 첫날 위험선. 그날 종가가 그 아래면 "아래"와 몇 % 아래인지 붉게 적는다.
+// r.riskReal === false = 교차점에서 나온 선이 없어 변동성으로 구한 값이 위험선 칸에 들어간 줄 → 흐린 글자. r.judge = 세 봉의 판정({'60','D','W'} 각각 up · dn · flat)
+var MT_JD={up:['상방','mt-up'],dn:['하방','mt-dn'],flat:['중립','mt-jf']};
 // 테마 단추에 적는 이름: 괄호 설명을 뺀다 (표 안의 테마 이름은 그대로)
 function mtShort(n){ n=String(n||''); if(n==='보안주(물리)') return '보안'; return n.replace(/\s*\([^)]*\)/g,'').trim()||n; }
 async function loadMeet(date){
@@ -802,6 +812,10 @@ function paintMeet(){
     var rNew=rows.filter(function(r){ return !isDup(r); }), rDup=rows.filter(isDup);   // 신규를 위에, 중복을 아래에 (묶음 안은 고른 정렬 그대로)
     var nStk=function(a){ var o={}; a.forEach(function(r){ o[r.code]=1; }); return Object.keys(o).length; };
     var line=function(r){
+      var faint=r.riskReal===false, ftip=faint?' title="선 없음, 변동성으로 구한 값"':'';
+      var below=r.fixRisk!=null&&r.close!=null&&r.close<r.fixRisk, fd=String(r.fixDate||'');
+      var fx=r.fixRisk==null?'—':n0(r.fixRisk)+(below?' <span class="mt-below">아래 '+f(Math.abs((r.close/r.fixRisk-1)*100),2)+'%</span>':'')+(fd.length===8?'<div class="mt-sub">'+esc(fd.slice(4,6)+'/'+fd.slice(6))+'</div>':'');
+      var jd=r.judge?['60','D','W'].map(function(t){ var j=MT_JD[r.judge[t]]; return '<span>'+MT_TF[t]+' '+(j?'<span class="'+j[1]+'">'+j[0]+'</span>':'<span class="mt-jf">—</span>')+'</span>'; }).join(' · '):'—';
       var ts=rowTh(r), tcell=ts.length?ts.slice(0,3).map(function(t){ return t.a>0?'<b>'+esc(t.n)+'</b>':esc(t.n); }).join(', ')+(ts.length>3?' +'+(ts.length-3):'')   // 굵게 = 그 테마 블로그 글에 나온 종목
         :(r.sector?'<span class="mt-dim">'+esc(MT_BIO[r.sector]?'바이오':r.sector)+'</span>':'—');
       return '<tr><td class="mt-wrap"><span class="mt-name" data-code="'+esc(r.code)+'" data-tf="'+esc(r.tf)+'" style="color:#185fa5;text-decoration:underline;cursor:pointer">'+esc(r.name)+'</span>'+(r.thin===true?' <span class="mt-add" title="그날 거래량 상위에도 거래대금 상위에도 들지 못했지만, 앞 날짜 목록에 있어 이어서 검사해 통과한 줄">거래 줄어듦</span>':'')+'</td>'
@@ -811,13 +825,15 @@ function paintMeet(){
         +'<td class="mt-c">'+esc(MT_TF[r.tf]||r.tf)+'</td><td class="mt-c mt-dim">'+esc((r['with']||[]).map(function(t){return MT_TF[t]||t;}).join(', '))+'</td>'
         +'<td class="mt-r mt-g mt-b">'+pct(amOf(r))+'</td>'
         +'<td class="mt-r">'+n0(r.close)+'</td><td class="mt-r">'+n0(r.target)+'</td><td class="mt-r mt-b">'+f(r.remainPct,2)+'</td>'
-        +'<td class="mt-r mt-g">'+n0(r.risk)+'</td><td class="mt-r'+(r.riskPct!=null&&r.riskPct<5?' mt-red':'')+'">'+f(r.riskPct,2)+'</td>'
+        +'<td class="mt-r mt-g mt-wrap">'+fx+'</td>'
+        +'<td class="mt-r mt-g'+(faint?' mt-faint':'')+'"'+ftip+'>'+n0(r.risk)+'</td><td class="mt-r'+(faint?' mt-faint':(r.riskPct!=null&&r.riskPct<5?' mt-red':''))+'"'+ftip+'>'+f(r.riskPct,2)+'</td>'
+        +'<td class="mt-g mt-wrap mt-jd">'+jd+'</td>'
         +'<td class="mt-r mt-g">'+(r.down==null?'—':esc(r.down))+'</td><td class="mt-r">'+(r.up==null?'—':esc(r.up))+'</td>'
         +'<td class="mt-r mt-g">'+(r.valRank==null?'—':esc(r.valRank))+'</td><td class="mt-r">'+(r.volRank==null?'—':esc(r.volRank))+'</td></tr>';
     };
     // 칸 이름: [보이는 이름(\n = 줄 바꿈), 원래 이름(줄였을 때만 — 마우스를 올리면 보인다), 칸 모양]
     var heads=[['종목'],['며칠째'],['시장','','mt-c'],['테마 / 업종'],['봉','','mt-c'],['함께','함께 통과한 봉','mt-c'],['아침 %','아침 09:15 전일 대비 등락률','mt-r mt-g'],['현재가','','mt-r'],['목표가','','mt-r'],['남은 %','','mt-r'],
-      ['위험선','','mt-r mt-g'],['위험선 %','위험선까지 %','mt-r'],
+      ['고정 위험선','목록에 이어서 걸려 있는 동안의 첫날 위험선과 잡은 날짜','mt-r mt-g'],['위험선','','mt-r mt-g'],['위험선 %','위험선까지 %','mt-r'],['판정','60분 · 일 · 주 판정','mt-g'],
       ['하향','하향 횟수','mt-r mt-g'],['상방','상방 횟수','mt-r'],['대금\n순위','거래대금 순위','mt-r mt-g'],['량\n순위','거래량 순위','mt-r']];
     var cols='<colgroup>'+MT_W.map(function(w){ return '<col style="width:'+w+'%">'; }).join('')+'</colgroup>';
     var thead='<thead><tr>'+heads.map(function(c){ return '<th'+(c[2]?' class="'+c[2]+'"':'')+(c[1]?' title="'+esc(c[1])+'"':'')+'>'+esc(c[0]).replace('\n','<br>')+'</th>'; }).join('')+'</tr></thead>';
