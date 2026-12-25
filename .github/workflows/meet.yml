@@ -45,6 +45,10 @@ on:
         description: '이미 쌓인 모든 날짜의 줄에 진짜 선 구분 · 세 봉 판정 · 고정 위험선을 채움 (목록에 걸린 종목의 봉을 다시 받음. 다른 값은 그대로)'
         type: boolean
         default: false
+      wave:
+        description: '이미 쌓인 모든 날짜의 줄에 일봉 파동 판정(봉우리 높아짐)을 채움 (목록에 걸린 종목의 봉을 다시 받음. 다른 값은 그대로)'
+        type: boolean
+        default: false
 
 # 테마 갱신(theme.yml)과 같은 묶음 — 테마 갱신이 도는 동안에는 시작하지 않고 끝나기를 기다린다.
 concurrency:
@@ -72,4 +76,4 @@ jobs:
           LS_APP_KEY: ${{ secrets.LS_APP_KEY }}
           LS_APP_SECRET: ${{ secrets.LS_APP_SECRET }}
           MEET_DATE: ${{ inputs.date }}
-        run: python meet.py --date "$MEET_DATE" ${{ inputs.redo && '--redo' || '' }} ${{ inputs.tag && '--tag' || '' }} ${{ inputs.streak && '--streak' || '' }} ${{ inputs.amt && '--amt' || '' }} ${{ inputs.sig && '--sig' || '' }} ${{ inputs.carry && '--carry' || '' }} ${{ inputs.fix && '--fix' || '' }}
+        run: python meet.py --date "$MEET_DATE" ${{ inputs.redo && '--redo' || '' }} ${{ inputs.tag && '--tag' || '' }} ${{ inputs.streak && '--streak' || '' }} ${{ inputs.amt && '--amt' || '' }} ${{ inputs.sig && '--sig' || '' }} ${{ inputs.carry && '--carry' || '' }} ${{ inputs.fix && '--fix' || '' }} ${{ inputs.wave && '--wave' || '' }}
