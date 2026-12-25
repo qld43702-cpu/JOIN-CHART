@@ -4,6 +4,7 @@
 #  GET  /api/admin?view=green&date=YYYYMMDD → 녹색선 아래 종목 (green.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
 #  GET  /api/admin?view=meet&date=YYYYMMDD → 녹색선 만남 (meet.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
 #  GET  /api/admin?view=nxt&date=YYYYMMDD → NXT (nxt.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
+#  GET  /api/admin?view=twin&date=YYYYMMDD → 쌍끌이 (twin.py 가 Firestore 에 쌓은 것. date 없으면 가장 최근)
 #  GET  /api/admin?view=meetpx&date=YYYYMMDD → 녹색선 만남 그 날짜 목록 종목의 현재가 (네이버 종목별 시세. 정규장 시간에만 받고, 저장하지 않는다)
 #  POST /api/admin {uid, action}          action: approve(승인 30일) / extend(연장 +30일) / suspend(정지) / unsuspend(해제)
 #  POST /api/admin {uid, action:'memo', memo}        회원 메모 저장 (입금자명 등)
@@ -96,6 +97,18 @@ def _nxt(date):
     out.update({'date':date,'doc':s.to_dict() if s.exists else None})
     return out
 
+def _twin(date):
+    """쌍끌이 (twin.py 가 평일 밤에 쌓은 자료를 읽기만 한다). date 가 없거나 쌓인 날짜가 아니면 가장 최근 날짜. 저장된 값 그대로."""
+    db=_auth.db()
+    d=db.collection('twin_meta').document('dates').get()
+    dates=sorted((d.to_dict() or {}).get('list') or []) if d.exists else []
+    out={'dates':dates[::-1],'date':'','doc':None}
+    if not dates: return out
+    if date not in dates: date=dates[-1]
+    s=db.collection('twin_days').document(date).get()
+    out.update({'date':date,'doc':s.to_dict() if s.exists else None})
+    return out
+
 def _meetpx(date):
     """녹색선 만남 목록 종목의 현재가와 전일 대비 % (네이버 종목별 시세, 50종목씩 나눠 받는다). 아무것도 저장하지 않는다.
     정규장 시간(한국 평일 09:00 ~ 15:30)이 아니면 받지 않고 closed 만 돌려준다.
@@ -138,6 +151,7 @@ class handler(BaseHTTPRequestHandler):
             if view=='green': return _auth.send_json(self,200,_green((q.get('date') or [''])[0]))
             if view=='meet': return _auth.send_json(self,200,_meet((q.get('date') or [''])[0]))
             if view=='nxt': return _auth.send_json(self,200,_nxt((q.get('date') or [''])[0]))
+            if view=='twin': return _auth.send_json(self,200,_twin((q.get('date') or [''])[0]))
             if view=='meetpx': return _auth.send_json(self,200,_meetpx((q.get('date') or [''])[0]))
             rows=[]; n=_auth.now(); today=n.astimezone(_auth._KST).date()
             for s in _auth.db().collection('users').stream():
