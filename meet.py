@@ -55,8 +55,8 @@ JOIN-CHART 녹색선 만남 — 평일 밤, 그날 테마 갱신(theme.yml, 밤 
 고정 위험선 (이 메뉴만): 줄(종목 + 봉)마다, 그 줄이 목록에 이어서 걸려 있는 동안의 첫날 위험선을 fixRisk 로 쌓고 날마다 그대로 이어 간다(fixDate = 잡은 날짜).
     앞 날짜 목록에 그 줄이 없었으면(새로 걸렸거나, 빠졌다가 다시 걸렸으면) 그날 값으로 새로 잡는다. 진짜 선(riskReal)만 쓴다 — 첫날에 진짜 선이 없던 줄은 그 뒤 처음 선이 생긴 날의 값.
     fixPct = 그날 종가가 고정 위험선보다 몇 % 위인지(아래면 음수). 오늘 다시 계산한 위험선(risk · riskPct)은 그대로 따로 쌓는다.
-봉우리 높아짐 (이 메뉴만): 줄마다 peakUp(그 종목의 일봉으로 판정 — 60분 · 일 · 주 어느 봉으로 걸린 줄이든 같은 값)과 wave 를 쌓는다. 통과 조건이 아니다(줄을 빼지 않고 화면이 거른다).
-    wave = {L, R2(다음 위험선), d0(첫 이탈 날짜), up(위 파동 수), dn(아래 파동 수), p1d · p1(첫 봉우리 날짜 · 2일선 값), p2d · p2(두 번째 봉우리), live(진행 중인 사건 수)}. 세는 법은 아래 "일봉 파동 판정"에.
+W자 저점 높아짐 (이 메뉴만): 줄마다 wUp(그 종목의 일봉으로 판정 — 60분 · 일 · 주 어느 봉으로 걸린 줄이든 같은 값)과 w 를 쌓는다. 통과 조건이 아니다(줄을 빼지 않고 화면이 거른다).
+    w = {t1d · t1(첫 골 날짜 · 2일선 값), pd · p(사이 봉우리), t2d · t2(두 번째 골), pct(두 번째 골이 첫 골보다 몇 % 높은지)}. 보는 법은 아래 '일봉 "W자 저점 높아짐"'에.
 저장(Firestore): meet_days/{YYYYMMDD} / meet_meta/dates · state.  통과한 줄만 쌓는다(한 줄 = 종목 + 봉 종류). 단계별 건수는 counts 에.
 기록(log)에는 건수만 찍는다 — 종목명·종목코드는 찍지 않는다.
 """
@@ -603,128 +603,76 @@ def fix_fill(st):
     st.close()
 
 
-# ───────────── 일봉 파동 판정 "봉우리 높아짐" (이 메뉴만. 통과 조건이 아니라 줄에 붙이는 값) ─────────────
-# 위험선 L 이 종가로 깨진 뒤 2일선이 L 위아래로 그리는 파동을 세어, 위 파동(봉우리)이 2번 이상이고 두 번째 봉우리가 첫 번째보다 높으면 peakUp = True.
-#   날마다의 선: 거래일 t 마다 t-1 까지의 일봉으로 build_drawings 를 돌려 나온 하방 교차점. L = 가장 높은 값, R2 = 그다음 값(다음 위험선).
-#   첫 이탈: t 종가 < L 인 날(같은 L 은 처음 한 번만). 그날의 L 과 R2 를 고정한다.
-#   끝: 고가가 L + (L − R2) 에 닿거나 저가가 R2 에 닿으면 끝난 사건이다(이탈한 날 저가가 이미 R2 아래인 것도). 첫 이탈에서 WAVE_CAP 거래일이 지난 것도 보지 않는다.
-#   파동: 2일선 m2[i] = (c[i] + c[i-1]) / 2. 꺾임 = m2 가 지나온 끝값에서 L 의 WAVE_N % 이상 되돌아선 자리.
-#         위 파동 = 봉우리 꺾임이 L 보다 WAVE_N % 이상 위, 아래 파동 = 골 꺾임이 L 보다 WAVE_N % 이상 아래, 앞뒤 꺾임 사이가 WAVE_M 거래일 이상.
-#         세는 날 = 꺾임이 확인된 날과 앞 꺾임 + WAVE_M 거래일 중 늦은 날. 그 목록 날짜까지의 일봉으로만 센다(앞날을 보지 않는다).
-#   아직 끝나지 않은 사건만 본다. 여럿이면 하나라도 맞으면 True (맞는 것 가운데 가장 최근 것을 줄에 적는다. 맞는 것이 없으면 가장 최근 사건).
-#   봉우리가 3번 이상이어도 처음 두 봉우리(센 날 순)만 견준다.
-WAVE_N = 3.0; WAVE_M = 3; WAVE_CAP = 120
-WAVE_SEEN = 60        # "같은 L 은 처음 한 번만"을 가리려고 그 앞으로 더 훑는 거래일 수
-_WS = None
+# ───────────── 일봉 "W자 저점 높아짐" (이 메뉴만. 통과 조건이 아니라 줄에 붙이는 값) ─────────────
+# 최근 W_DAYS 거래일 안에서 2일선 m2[i] = (c[i] + c[i-1]) / 2 이 W자(골 – 봉우리 – 골)를 그리고, 두 번째 골이 첫 번째 골보다 높으면 wUp = True.
+#   꺾임 = m2 가 지나온 끝값에서 그 끝값의 W_PCT % 이상 되돌아선 자리(그보다 작은 출렁임은 꺾임으로 보지 않는다). 골과 봉우리는 번갈아 나온다.
+#   골은 다시 올라선 것이 확인된 것만 센다(m2 가 골 값보다 W_PCT % 이상 올라온 날에 확인. 아직 내려가는 중이면 골이 아니다). 그 목록 날짜까지의 일봉으로만 본다.
+#   가장 최근의 두 골과 그 사이 봉우리가 모두 최근 W_DAYS 거래일(그 목록 날짜 포함) 안에 있어야 W자다. 위험선이 깨졌는지와는 상관없다.
+#   꺾임은 W_DAYS 보다 앞(W_BACK 거래일 전)에서부터 따라가며 잡는다(창의 첫머리에서 방향을 잘못 잡지 않게).
+W_PCT = 3.0; W_DAYS = 20; W_BACK = 80
 
 
-def wave_zig(m2, s, e, thr):
-    """m2[s..e] 의 꺾임들 [(자리, 'P' 봉우리 | 'T' 골, 확인된 날)]"""
-    piv = []; hi = lo = m2[s]; hi_i = lo_i = s; dirn = 0
+def w_zig(m2, s, e):
+    """m2[s..e] 의 꺾임들 [(자리, 'P' 봉우리 | 'T' 골)]. 끝값에서 그 끝값의 W_PCT % 이상 되돌아서야 꺾임이다."""
+    k = W_PCT / 100.0; piv = []; hi = lo = m2[s]; hi_i = lo_i = s; dirn = 0
     for i in range(s + 1, e + 1):
         v = m2[i]
         if dirn >= 0 and v > hi: hi = v; hi_i = i
         if dirn <= 0 and v < lo: lo = v; lo_i = i
-        if dirn >= 0 and hi - v >= thr:
-            piv.append((hi_i, 'P', i)); dirn = -1; lo = v; lo_i = i
-        elif dirn <= 0 and v - lo >= thr:
-            piv.append((lo_i, 'T', i)); dirn = 1; hi = v; hi_i = i
+        if dirn >= 0 and hi - v >= hi * k:
+            piv.append((hi_i, 'P')); dirn = -1; lo = v; lo_i = i
+        elif dirn <= 0 and v - lo >= lo * k:
+            piv.append((lo_i, 'T')); dirn = 1; hi = v; hi_i = i
     return piv
 
 
-def wave_list(m2, s, e, L):
-    """첫 이탈 날 s 부터 e 까지 센 파동들 [{'k': 'U' | 'D', 'i': 꺾임 자리, 'v': 2일선 값, 'at': 세는 날}]"""
-    piv = wave_zig(m2, s, e, L * WAVE_N / 100.0); out = []
-    for k, (i, kind, conf) in enumerate(piv):
-        if i == s: continue
-        prev = piv[k - 1][0] if k else s
-        nxt = piv[k + 1][0] if k + 1 < len(piv) else None
-        pct = (m2[i] / L - 1) * 100
-        if (kind == 'P' and pct < WAVE_N) or (kind == 'T' and -pct < WAVE_N): continue
-        at = max(conf, prev + WAVE_M)
-        if at > e or (nxt is not None and nxt - prev < WAVE_M): continue
-        out.append({'k': 'U' if kind == 'P' else 'D', 'i': i, 'v': m2[i], 'at': at})
-    return out
+def w_stock(dy, day):
+    """한 종목의 일봉 → 그 목록 날짜의 판정 {'wUp': 참/거짓, 'w': W자가 있으면 그 두 골과 사이 봉우리(없으면 None)}. 그날 봉이 없거나 봉이 모자라면 None"""
+    bars = [b for b in sorted(dy or [], key=lambda b: b['d']) if b['d'] <= day]; n = len(bars) - 1
+    if n < W_DAYS + 5 or bars[-1]['d'] != day: return None
+    c = [b['c'] for b in bars]; m2 = [c[0]] + [(c[i] + c[i - 1]) / 2 for i in range(1, len(c))]
+    s = max(1, n - W_BACK)
+    piv = [p for p in w_zig(m2, s, n) if p[0] != s]
+    tr = [k for k, p in enumerate(piv) if p[1] == 'T']
+    if len(tr) < 2: return {'wUp': False, 'w': None}
+    a, b = piv[tr[-2]], piv[tr[-1]]
+    if a[0] < n - W_DAYS + 1: return {'wUp': False, 'w': None}          # 첫 골이 최근 W_DAYS 거래일 밖
+    pk = piv[tr[-2] + 1]                                                 # 두 골 사이의 봉우리(골과 봉우리는 번갈아 나오므로 하나)
+    pct = round((m2[b[0]] / m2[a[0]] - 1) * 100, 2)
+    w = {'t1d': bars[a[0]]['d'], 't1': round(m2[a[0]], 2), 'pd': bars[pk[0]]['d'], 'p': round(m2[pk[0]], 2),
+         't2d': bars[b[0]]['d'], 't2': round(m2[b[0]], 2), 'pct': pct}
+    return {'wUp': m2[b[0]] > m2[a[0]], 'w': w}
 
 
-def wave_stock(arg):
-    """한 종목의 일봉 → {목록 날짜: 판정}. 판정 = {'peakUp': 참/거짓, 'wave': 적을 사건(없으면 None)}. 그날 봉이 없거나 봉이 모자라면 그 날짜는 None"""
-    global _WS
-    dy, days = arg
-    if _WS is None: _WS = T.load_site()
-    bd = _WS['build_drawings']
-    bars = sorted(dy or [], key=lambda b: b['d']); idx = {b['d']: i for i, b in enumerate(bars)}
-    c = [b['c'] for b in bars]; m2 = [c[0]] + [(c[i] + c[i - 1]) / 2 for i in range(1, len(c))] if c else []
-    memo = {}
-    def lines(i):                                  # 거래일 i 의 선들(높은 순): i-1 까지의 봉(최근 500봉 · 2년 안)으로
-        if i not in memo:
-            cut = "%04d%s" % (int(bars[i - 1]['d'][:4]) - 2, bars[i - 1]['d'][4:])
-            h = [b for b in bars[max(0, i - 500):i] if b['d'] >= cut]
-            try: memo[i] = sorted({r['yc'] for r in (bd(h, kr=True).get('all_risks') or [])}, reverse=True) if len(h) >= 15 else []
-            except Exception: memo[i] = []
-        return memo[i]
-    out = {}
-    for day in days:
-        n = idx.get(day)
-        if n is None or n < 40: out[day] = None; continue
-        seen = set(); live = []
-        for i in range(max(16, n - WAVE_CAP - WAVE_SEEN + 1), n + 1):
-            ls = lines(i)
-            if not ls: continue
-            L = ls[0]
-            if c[i] >= L or L in seen: continue
-            seen.add(L)
-            if len(ls) < 2 or i < n - WAVE_CAP + 1: continue
-            R2 = ls[1]; U = L + (L - R2)
-            if bars[i]['l'] <= R2 or any(bars[j]['h'] >= U or bars[j]['l'] <= R2 for j in range(i + 1, n + 1)): continue      # 끝난 사건
-            ws = sorted(wave_list(m2, i, n, L), key=lambda w: w['at'])
-            ups = [w for w in ws if w['k'] == 'U']
-            e = {'L': L, 'R2': R2, 'd0': bars[i]['d'], 'up': len(ups), 'dn': len(ws) - len(ups), 'p1d': None, 'p1': None, 'p2d': None, 'p2': None}
-            if ups: e['p1d'] = bars[ups[0]['i']]['d']; e['p1'] = round(ups[0]['v'], 2)
-            if len(ups) >= 2: e['p2d'] = bars[ups[1]['i']]['d']; e['p2'] = round(ups[1]['v'], 2)
-            e['ok'] = len(ups) >= 2 and ups[1]['v'] > ups[0]['v']
-            live.append(e)
-        hit = [e for e in live if e['ok']]
-        pick = (hit or live or [None])[-1]
-        if pick: pick = dict(pick, live=len(live)); pick.pop('ok')
-        out[day] = {'peakUp': bool(hit), 'wave': pick}
-    return out
-
-
-def wave_all(dys, days):
-    """{종목코드: 일봉} → {종목코드: {목록 날짜: 판정}}. 계산이 무거워 프로세스를 나눠 돌린다."""
-    import os
-    from multiprocessing import Pool
-    codes = sorted(dys)
-    if not codes: return {}
-    with Pool(max(1, min(4, os.cpu_count() or 1))) as p:
-        got = p.map(wave_stock, [(dys[c], days) for c in codes], chunksize=2)
-    return dict(zip(codes, got))
-
-
-def wave_put(doc, res):
-    """줄마다 peakUp · wave 를 넣는다(한 종목의 여러 줄은 같은 값). 계산하지 못한 종목의 줄은 peakUp = None"""
-    d = doc['date']; rows = doc.get('rows') or []
+def w_put(doc, dys):
+    """줄마다 wUp · w 를 넣는다(한 종목의 여러 줄은 같은 값). 계산하지 못한 종목의 줄은 wUp = None. 앞의 정의로 쌓았던 값(peakUp · wave)은 지운다."""
+    d = doc['date']; rows = doc.get('rows') or []; memo = {}
     for r in rows:
-        w = (res.get(r.get('code')) or {}).get(d)
-        r['peakUp'] = w['peakUp'] if w else None
-        r['wave'] = w['wave'] if w else None
+        code = r.get('code')
+        if code not in memo:
+            try: memo[code] = w_stock(dys.get(code), d)
+            except Exception: memo[code] = None
+        g = memo[code]
+        r['wUp'] = g['wUp'] if g else None
+        r['w'] = g['w'] if g else None
+        r.pop('peakUp', None); r.pop('wave', None)
     st = {}
     for r in rows: st[r.get('code')] = r
-    c = {'n': WAVE_N, 'm': WAVE_M, 'rows': len(rows), 'stocks': len(st),
-         'peakRows': sum(1 for r in rows if r['peakUp'] is True), 'peakStocks': sum(1 for r in st.values() if r['peakUp'] is True),
-         'liveStocks': sum(1 for r in st.values() if r.get('wave')), 'noCalc': sum(1 for r in st.values() if r['peakUp'] is None)}
-    doc.setdefault('counts', {})['wave'] = c
+    c = {'pct': W_PCT, 'days': W_DAYS, 'rows': len(rows), 'stocks': len(st),
+         'upRows': sum(1 for r in rows if r['wUp'] is True), 'upStocks': sum(1 for r in st.values() if r['wUp'] is True),
+         'wStocks': sum(1 for r in st.values() if r.get('w')), 'noCalc': sum(1 for r in st.values() if r['wUp'] is None)}
+    doc.setdefault('counts', {})['w'] = c
+    doc['counts'].pop('wave', None)
     return c
 
 
-def wave_line(c):
-    return (f"봉우리 높아짐(일봉 · N {c['n']:g}% · M {c['m']}거래일): 줄 {c['rows']} 가운데 {c['peakRows']} (종목 {c['stocks']} 가운데 {c['peakStocks']})"
-            f" / 진행 중인 사건이 있는 종목 {c['liveStocks']} / 계산 못 한 종목 {c['noCalc']}")
+def w_line(c):
+    return (f"W자 저점 높아짐(일봉 · 최근 {c['days']}거래일 · 꺾임 {c['pct']:g}%): 줄 {c['rows']} 가운데 {c['upRows']} (종목 {c['stocks']} 가운데 {c['upStocks']})"
+            f" / W자가 있는 종목 {c['wStocks']} / 계산 못 한 종목 {c['noCalc']}")
 
 
-def wave_fill(st):
-    """이미 쌓인 모든 날짜의 줄에 peakUp · wave 를 채운다. 목록에 걸린 종목의 봉을 한 번씩 받아, 날짜마다 그 날짜까지의 일봉으로 센다. 다른 값은 그대로."""
+def w_fill(st):
+    """이미 쌓인 모든 날짜의 줄에 wUp · w 를 채운다. 목록에 걸린 종목의 봉을 한 번씩 받아, 날짜마다 그 날짜까지의 일봉으로 본다. 다른 값은 그대로."""
     dates = sorted(st.all('meet_meta').get('dates', {}).get('list', []))
     docs = {d: get_day(st, d) for d in dates}
     codes = sorted({r.get('code') for doc in docs.values() for r in ((doc or {}).get('rows') or [])})
@@ -737,14 +685,12 @@ def wave_fill(st):
         else: dys[c] = b3[1]
     print(f"봉 받기: {len(codes)}종목 · 못 받음 {nofetch} · {int(time.time() - t0)}초", flush=True)
     if nofetch > len(codes) * 0.1: raise SystemExit("봉을 받지 못한 종목이 많음 — 저장하지 않고 끝냄")
-    t0 = time.time(); res = wave_all(dys, dates)
-    print(f"파동 세기: {int(time.time() - t0)}초", flush=True)
     for d in dates:
         doc = docs[d]
         if not doc: continue
-        c = wave_put(doc, res)
+        c = w_put(doc, dys)
         st.put('meet_days', d, doc)
-        print(f"{d} 채우기: " + wave_line(c), flush=True)
+        print(f"{d} 채우기: " + w_line(c), flush=True)
     st.close()
 
 
@@ -947,8 +893,8 @@ def main():
         carry_fill(T.FileStore(dry) if dry else T.FireStore())
         return
 
-    if "--wave" in a:                                     # 이미 쌓인 모든 날짜의 줄에 일봉 파동 판정(봉우리 높아짐)을 채운다
-        wave_fill(T.FileStore(dry) if dry else T.FireStore())
+    if "--wave" in a:                                     # 이미 쌓인 모든 날짜의 줄에 일봉 W자 판정(W자 저점 높아짐)을 채운다
+        w_fill(T.FileStore(dry) if dry else T.FireStore())
         return
 
     if "--fix" in a:                                      # 이미 쌓인 모든 날짜의 줄에 진짜 선 구분 · 세 봉 판정 · 고정 위험선을 채운다
@@ -1025,10 +971,10 @@ def main():
     except Exception: tagc = None
     sc = streak(doc, prev, pd)                             # 바로 앞에 쌓인 날짜와 비교해 신규 · 중복(streak)을 줄마다 넣는다
     fc = fixed(doc, prev, pd)                              # 줄마다 고정 위험선(그 줄이 이어서 걸려 있는 동안의 첫날 위험선)을 넣는다
-    try: wc = wave_put(doc, wave_all(dys, [day]))          # 줄마다 일봉 파동 판정(봉우리 높아짐)을 넣는다. 실패해도 나머지는 그대로 쌓는다
+    try: wc = w_put(doc, dys)                              # 줄마다 일봉 W자 판정(W자 저점 높아짐)을 넣는다. 실패해도 나머지는 그대로 쌓는다
     except Exception:
         wc = None
-        for r in rows: r['peakUp'] = None; r['wave'] = None
+        for r in rows: r['wUp'] = None; r['w'] = None
     st.put('meet_days', day, doc)
     dates = sorted(set(dates + [day]))
     st.put('meet_meta', 'dates', {'list': dates})
@@ -1039,7 +985,7 @@ def main():
     print("  " + (tag_line(tagc) if tagc else "테마 · 업종 붙이기: 실패(나머지는 그대로 쌓음)"), flush=True)
     print(f"  앞 날짜 {pd or '없음'} 와 비교: " + streak_line(sc), flush=True)
     print("  " + fixed_line(fc), flush=True)
-    print("  " + (wave_line(wc) if wc else "봉우리 높아짐: 계산 실패(나머지는 그대로 쌓음)"), flush=True)
+    print("  " + (w_line(wc) if wc else "W자 저점 높아짐: 계산 실패(나머지는 그대로 쌓음)"), flush=True)
     name = {'60': '60분봉', 'D': '일봉', 'W': '주봉'}
     for label, cs in (("합친 대상", call), ("거래량 상위", cvol), ("거래대금 상위", cval), ("앞 날짜 목록에서 이어 검사", ccar)):
         for tf, _, _ in TFS:

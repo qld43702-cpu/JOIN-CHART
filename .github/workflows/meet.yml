@@ -46,7 +46,7 @@ on:
         type: boolean
         default: false
       wave:
-        description: '이미 쌓인 모든 날짜의 줄에 일봉 파동 판정(봉우리 높아짐)을 채움 (목록에 걸린 종목의 봉을 다시 받음. 다른 값은 그대로)'
+        description: '이미 쌓인 모든 날짜의 줄에 일봉 W자 판정(W자 저점 높아짐)을 채움 (목록에 걸린 종목의 봉을 다시 받음. 다른 값은 그대로)'
         type: boolean
         default: false
 
