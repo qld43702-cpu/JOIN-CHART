@@ -610,6 +610,11 @@ def fix_fill(st):
 #   가장 최근의 두 골과 그 사이 봉우리가 모두 최근 W_DAYS 거래일(그 목록 날짜 포함) 안에 있어야 W자다. 위험선이 깨졌는지와는 상관없다.
 #   꺾임은 W_DAYS 보다 앞(W_BACK 거래일 전)에서부터 따라가며 잡는다(창의 첫머리에서 방향을 잘못 잡지 않게).
 W_PCT = 7.0; W_DAYS = 40; W_BACK = 100
+# 매수일 카운트(wb — wUp 인 종목만): 기준 고점 = W 의 두 번째 골 뒤에 처음 생긴 2일선 봉우리.
+#   그 봉우리가 W_PCT % 되돌림으로 확인됐으면 ok = True, 아직이면 두 번째 골 뒤 가장 높은 2일선 자리를 봉우리로 보고 ok = False(더 높은 값이 나오면 그 자리로 옮겨 다시 센다).
+#   꺾인 봉 = 봉우리 뒤 2일선이 처음 내려간 봉. 그다음 봉을 1일째로 세어 그 목록 날짜가 n 일째(꺾인 봉 당일은 0, 아직 꺾이지 않았으면 None).
+#   W_BUY 일째가 사는 날이라, 그 하루 전(n = W_BUY - 1)이고 ok 이면 buy = True("내일 매수"). 그 목록 날짜까지의 일봉으로만 본다.
+W_BUY = 5
 
 
 def w_zig(m2, s, e):
@@ -641,7 +646,21 @@ def w_stock(dy, day):
     pct = round((m2[b[0]] / m2[a[0]] - 1) * 100, 2)
     w = {'t1d': bars[a[0]]['d'], 't1': round(m2[a[0]], 2), 'pd': bars[pk[0]]['d'], 'p': round(m2[pk[0]], 2),
          't2d': bars[b[0]]['d'], 't2': round(m2[b[0]], 2), 'pct': pct}
-    return {'wUp': m2[b[0]] > m2[a[0]], 'w': w}
+    up = m2[b[0]] > m2[a[0]]
+    return {'wUp': up, 'w': w, 'wb': w_count(bars, m2, piv, b[0], n) if up else None}
+
+
+def w_count(bars, m2, piv, z, n):
+    """두 번째 골(z) 뒤 첫 봉우리와 꺾임 카운트 {pd 봉우리 날짜, p 값, ok 확인 여부, kd 꺾인 봉 날짜, n 몇 일째, buy 내일 매수}"""
+    k = next((p[0] for p in piv if p[1] == 'P' and p[0] > z), None); ok = k is not None
+    if k is None:
+        k = z
+        for i in range(z + 1, n + 1):
+            if m2[i] > m2[k]: k = i
+        if k == z: return None
+    kd = next((j for j in range(k + 1, n + 1) if m2[j] < m2[j - 1]), None)
+    cnt = None if kd is None else n - kd
+    return {'pd': bars[k]['d'], 'p': round(m2[k], 2), 'ok': ok, 'kd': bars[kd]['d'] if kd is not None else None, 'n': cnt, 'buy': bool(ok and cnt == W_BUY - 1)}
 
 
 def w_put(doc, dys):
@@ -655,12 +674,18 @@ def w_put(doc, dys):
         g = memo[code]
         r['wUp'] = g['wUp'] if g else None
         r['w'] = g['w'] if g else None
+        r['wb'] = g.get('wb') if g else None
         r.pop('peakUp', None); r.pop('wave', None)
     st = {}
     for r in rows: st[r.get('code')] = r
     c = {'pct': W_PCT, 'days': W_DAYS, 'rows': len(rows), 'stocks': len(st),
          'upRows': sum(1 for r in rows if r['wUp'] is True), 'upStocks': sum(1 for r in st.values() if r['wUp'] is True),
          'wStocks': sum(1 for r in st.values() if r.get('w')), 'noCalc': sum(1 for r in st.values() if r['wUp'] is None)}
+    wb = [r['wb'] for r in st.values() if r.get('wb')]; ds = {}
+    for x in wb:
+        k = 'none' if x['n'] is None else ('unconf' if not x['ok'] else ('6+' if x['n'] >= 6 else str(x['n'])))
+        ds[k] = ds.get(k, 0) + 1
+    c['buyStocks'] = sum(1 for x in wb if x['buy']); c['buyRows'] = sum(1 for r in rows if (r.get('wb') or {}).get('buy')); c['cnt'] = ds
     doc.setdefault('counts', {})['w'] = c
     doc['counts'].pop('wave', None)
     return c
@@ -668,7 +693,9 @@ def w_put(doc, dys):
 
 def w_line(c):
     return (f"W자 저점 높아짐(일봉 · 최근 {c['days']}거래일 · 꺾임 {c['pct']:g}%): 줄 {c['rows']} 가운데 {c['upRows']} (종목 {c['stocks']} 가운데 {c['upStocks']})"
-            f" / W자가 있는 종목 {c['wStocks']} / 계산 못 한 종목 {c['noCalc']}")
+            f" / W자가 있는 종목 {c['wStocks']} / 계산 못 한 종목 {c['noCalc']}"
+            f" / 내일 매수 {c.get('buyStocks', 0)}종목 · 꺾임 카운트(확인된 것) " + " ".join(f"{k}일째 {(c.get('cnt') or {}).get(k, 0)}" for k in ('0', '1', '2', '3', '4', '5', '6+'))
+            + f" · 미확인 {(c.get('cnt') or {}).get('unconf', 0)} · 아직 안 꺾임 {(c.get('cnt') or {}).get('none', 0)}")
 
 
 def w_fill(st):
@@ -974,7 +1001,7 @@ def main():
     try: wc = w_put(doc, dys)                              # 줄마다 일봉 W자 판정(W자 저점 높아짐)을 넣는다. 실패해도 나머지는 그대로 쌓는다
     except Exception:
         wc = None
-        for r in rows: r['wUp'] = None; r['w'] = None
+        for r in rows: r['wUp'] = None; r['w'] = None; r['wb'] = None
     st.put('meet_days', day, doc)
     dates = sorted(set(dates + [day]))
     st.put('meet_meta', 'dates', {'list': dates})
