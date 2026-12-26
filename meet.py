@@ -613,8 +613,9 @@ W_PCT = 7.0; W_DAYS = 40; W_BACK = 100
 # 매수일 카운트(wb — wUp 인 종목만): 기준 고점 = W 의 두 번째 골 뒤에 처음 생긴 2일선 봉우리.
 #   그 봉우리가 W_PCT % 되돌림으로 확인됐으면 ok = True, 아직이면 두 번째 골 뒤 가장 높은 2일선 자리를 봉우리로 보고 ok = False(더 높은 값이 나오면 그 자리로 옮겨 다시 센다).
 #   꺾인 봉 = 봉우리 뒤 2일선이 처음 내려간 봉. 그다음 봉을 1일째로 세어 그 목록 날짜가 n 일째(꺾인 봉 당일은 0, 아직 꺾이지 않았으면 None).
-#   W_BUY 일째가 사는 날이라, 그 하루 전(n = W_BUY - 1)이고 ok 이면 buy = True("내일 매수"). 그 목록 날짜까지의 일봉으로만 본다.
-W_BUY = 5
+#   W_BUY 일째가 사는 날이다. ok 인 것만 st 를 붙인다: n = W_BUY - 1 → 'pre'(내일 매수, buy = True), W_BUY → 'day'(오늘 매수일), W_BUY + 1 → 'p1', W_BUY + 2 → 'p2'. 그 밖은 None.
+#   n 이 W_BUY 이상이면 bc = 사는 날(W_BUY 일째) 종가, bpct = 그 종가에서 그 목록 날짜 종가까지 %. 그 목록 날짜까지의 일봉으로만 본다.
+W_BUY = 4
 
 
 def w_zig(m2, s, e):
@@ -660,7 +661,10 @@ def w_count(bars, m2, piv, z, n):
         if k == z: return None
     kd = next((j for j in range(k + 1, n + 1) if m2[j] < m2[j - 1]), None)
     cnt = None if kd is None else n - kd
-    return {'pd': bars[k]['d'], 'p': round(m2[k], 2), 'ok': ok, 'kd': bars[kd]['d'] if kd is not None else None, 'n': cnt, 'buy': bool(ok and cnt == W_BUY - 1)}
+    stg = {W_BUY - 1: 'pre', W_BUY: 'day', W_BUY + 1: 'p1', W_BUY + 2: 'p2'}.get(cnt) if ok else None
+    bc = bars[kd + W_BUY]['c'] if cnt is not None and cnt >= W_BUY else None
+    return {'pd': bars[k]['d'], 'p': round(m2[k], 2), 'ok': ok, 'kd': bars[kd]['d'] if kd is not None else None, 'n': cnt, 'buy': stg == 'pre', 'st': stg,
+            'bc': bc, 'bpct': round((bars[n]['c'] / bc - 1) * 100, 2) if bc else None}
 
 
 def w_put(doc, dys):
@@ -686,6 +690,7 @@ def w_put(doc, dys):
         k = 'none' if x['n'] is None else ('unconf' if not x['ok'] else ('6+' if x['n'] >= 6 else str(x['n'])))
         ds[k] = ds.get(k, 0) + 1
     c['buyStocks'] = sum(1 for x in wb if x['buy']); c['buyRows'] = sum(1 for r in rows if (r.get('wb') or {}).get('buy')); c['cnt'] = ds
+    c['stg'] = {k: sum(1 for x in wb if x.get('st') == k) for k in ('pre', 'day', 'p1', 'p2')}
     doc.setdefault('counts', {})['w'] = c
     doc['counts'].pop('wave', None)
     return c
@@ -694,7 +699,7 @@ def w_put(doc, dys):
 def w_line(c):
     return (f"W자 저점 높아짐(일봉 · 최근 {c['days']}거래일 · 꺾임 {c['pct']:g}%): 줄 {c['rows']} 가운데 {c['upRows']} (종목 {c['stocks']} 가운데 {c['upStocks']})"
             f" / W자가 있는 종목 {c['wStocks']} / 계산 못 한 종목 {c['noCalc']}"
-            f" / 내일 매수 {c.get('buyStocks', 0)}종목 · 꺾임 카운트(확인된 것) " + " ".join(f"{k}일째 {(c.get('cnt') or {}).get(k, 0)}" for k in ('0', '1', '2', '3', '4', '5', '6+'))
+            f" / 내일 매수 {(c.get('stg') or {}).get('pre', 0)} · 오늘 매수일 {(c.get('stg') or {}).get('day', 0)} · 매수일 +1 {(c.get('stg') or {}).get('p1', 0)} · 매수일 +2 {(c.get('stg') or {}).get('p2', 0)} 종목 · 꺾임 카운트(확인된 것) " + " ".join(f"{k}일째 {(c.get('cnt') or {}).get(k, 0)}" for k in ('0', '1', '2', '3', '4', '5', '6+'))
             + f" · 미확인 {(c.get('cnt') or {}).get('unconf', 0)} · 아직 안 꺾임 {(c.get('cnt') or {}).get('none', 0)}")
 
 

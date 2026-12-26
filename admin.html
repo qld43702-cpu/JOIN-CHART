@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1798261130 -->
+<!-- BUILD:1798262822 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -208,7 +208,8 @@ th.c-memo,td.c-memo{width:100%}
 #page-meet .mt-sub{font-size:13px;color:#5C6B7D}
 #page-meet .mt-buy{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:10px;background:#D92D20;color:#fff;font-size:13px;font-weight:700;white-space:nowrap}
 #page-meet .mt-sub .mt-unc{color:#A9B4C0}
-#page-meet .mt-sub .mt-d5{color:#D92D20;font-weight:700}
+#page-meet .mt-buy.o{background:#fff;color:#D92D20;box-shadow:inset 0 0 0 1.5px #D92D20}
+#page-meet .mt-buy.g{background:#E8ECF1;color:#4A5A6B}
 #page-meet .mt-below{font-size:13px;color:#B42318;font-weight:700;white-space:nowrap}
 #page-meet .mt-jd{font-size:14px}
 #page-meet .mt-jd span{white-space:nowrap}
@@ -882,8 +883,13 @@ function paintMeet(){
   var isDup=function(r){ return r.streak>=2; };
   var nNew=all.filter(function(r){ return !isDup(r); }).length;
   var hasPk=all.some(function(r){ return r.wUp!=null; }), nPk=all.filter(function(r){ return r.wUp===true; }).length;
-  var isBuy=function(r){ return !!(r.wb&&r.wb.buy===true&&r.wUp===true); };   // 내일 매수: 꺾인 뒤 4일째이고 봉우리가 확인된 줄(meet.py 가 쌓은 wb)
-  var rBuy=all.filter(isBuy), nBuy=(function(){ var o={}; rBuy.forEach(function(r){ o[r.code]=1; }); return Object.keys(o).length; })();
+  // 맨 위 묶음: 봉우리가 확인된 줄 가운데 내일 매수(pre) · 오늘 매수일(day) · 매수일 +1(p1) · 매수일 +2(p2) — meet.py 가 쌓은 wb.st
+  var BST={pre:[0,'내일 매수',''],day:[1,'오늘 매수일',' o'],p1:[2,'매수일 +1',' g'],p2:[3,'매수일 +2',' g']};
+  var bst=function(r){ return (r.wUp===true&&r.wb&&BST[r.wb.st])?BST[r.wb.st]:null; };
+  var isBuy=function(r){ return !!bst(r); };
+  var rBuy=all.map(function(r,i){ return [r,i]; }).filter(function(x){ return isBuy(x[0]); }).sort(function(a,b){ return (bst(a[0])[0]-bst(b[0])[0])||(a[1]-b[1]); }).map(function(x){ return x[0]; });
+  var nBst=function(lo,hi){ var o={}; rBuy.forEach(function(r){ var k=bst(r)[0]; if(k>=lo&&k<=hi) o[r.code]=1; }); return Object.keys(o).length; };
+  var buyTxt='내일 매수 '+nBst(0,0)+' · 오늘 매수일 '+nBst(1,1)+' · 지난 것 '+nBst(2,3);
   var rows=all;
   if(MT_PEAK&&hasPk) rows=rows.filter(function(r){ return r.wUp===true; });
   if(MT_NEW) rows=rows.filter(function(r){ return !isDup(r); });
@@ -923,7 +929,7 @@ function paintMeet(){
   var sob=function(k,t){ return '<button type="button" class="mt-so'+(sortBy===k?' on':'')+'" data-k="'+k+'"'+(k==='am'&&!AM?' disabled title="아침 자료 없음"':'')+'>'+t+'</button>'; };
   h+='<div class="mt-bar">'+chk('mtPeak',MT_PEAK,'W자 저점 높아짐',hasPk?nPk:'—')+chk('mtNew',MT_NEW,'신규만',nNew)+chk('mtVal',MT_VAL,'거래대금 상위',nVal)+chk('mtVol',MT_VOL,'거래량 상위',nVol)+chk('mtThin',MT_THIN,'거래 줄어듦',nThin)+chk('mtThOnly',MT_THONLY,'테마에 든 종목만',nTh)
     +'<div class="mt-sort"><span style="font-size:15px;color:#4A5A6B">정렬</span><div class="mt-seg">'+sob('risk','위험선 가까운 순')+sob('val','거래대금')+sob('vol','거래량')+sob('am','아침 등락률')+'</div></div></div>';
-  h+='<div class="card-title"><span>'+esc(trDay(MT.date))+'</span><span style="margin-left:12px;font-size:15px;font-weight:400;color:#4A5A6B">전체 '+all.length+'줄 가운데 '+rows.length+'줄</span><span style="margin-left:12px;font-size:15px;font-weight:700;color:#D92D20">내일 매수 '+nBuy+'종목</span></div><div class="mt-live" id="mtLive"></div>';
+  h+='<div class="card-title"><span>'+esc(trDay(MT.date))+'</span><span style="margin-left:12px;font-size:15px;font-weight:400;color:#4A5A6B">전체 '+all.length+'줄 가운데 '+rows.length+'줄</span><span style="margin-left:12px;font-size:15px;font-weight:700;color:#D92D20">'+buyTxt+'</span></div><div class="mt-live" id="mtLive"></div>';
   if(!rows.length&&!rBuy.length) h+='<div class="card"><div class="mempty">'+TR_NONE+'</div></div>';
   else{
     rows=rows.filter(function(r){ return !isBuy(r); });      // 내일 매수 줄은 맨 위 묶음에만 둔다(체크박스 · 테마 단추와 상관없이 보인다)
@@ -936,12 +942,13 @@ function paintMeet(){
       var wtip=wv?'일봉 2일선 · 첫 골 '+md(wv.t1d)+' '+n0(wv.t1)+' · 봉우리 '+md(wv.pd)+' '+n0(wv.p)+' · 두 번째 골 '+md(wv.t2d)+' '+n0(wv.t2)+' ('+(wv.pct>0?'+':'')+f(wv.pct,2)+'%)':'';
       var wb=(r.wUp===true&&r.wb&&r.wb.n>=1)?r.wb:null;
       var btip=wb?' · 뒤 봉우리 '+md(wb.pd)+' '+n0(wb.p)+(wb.ok?'':' (미확인)')+' · 꺾인 봉 '+md(wb.kd):'';
-      var bsub=wb?' · <span class="'+(wb.ok?(wb.n===5?'mt-d5':''):'mt-unc')+'">'+(wb.n===5?'오늘 5일째':'꺾임 '+wb.n+'일째')+'</span>':'';
+      var bs=bst(r), past=bs&&bs[0]>=2&&wb&&wb.bc!=null;
+      var bsub=wb?' · <span class="'+(wb.ok?'':'mt-unc')+'">꺾임 '+wb.n+'일째</span>'+(past?' · 매수일 종가 '+n0(wb.bc)+' · '+pct(wb.bpct,'%'):''):'';
       var wsub=wv?'<div class="mt-sub" style="white-space:normal" title="'+esc(wtip+btip)+'">골'+n0(wv.t1)+' → '+n0(wv.t2)+bsub+'</div>':'';
       var jd=r.judge?['60','D','W'].map(function(t){ var j=MT_JD[r.judge[t]]; return '<span>'+MT_TF[t]+' '+(j?'<span class="'+j[1]+'">'+j[0]+'</span>':'<span class="mt-jf">—</span>')+'</span>'; }).join(' · '):'—';
       var ts=rowTh(r), tcell=ts.length?ts.slice(0,3).map(function(t){ return t.a>0?'<b>'+esc(t.n)+'</b>':esc(t.n); }).join(', ')+(ts.length>3?' +'+(ts.length-3):'')   // 굵게 = 그 테마 블로그 글에 나온 종목
         :(r.sector?'<span class="mt-dim">'+esc(MT_BIO[r.sector]?'바이오':r.sector)+'</span>':'—');
-      return '<tr data-k="'+esc(r.code+'|'+r.tf)+'"><td class="mt-wrap"><span class="mt-name" data-code="'+esc(r.code)+'" data-tf="'+esc(r.tf)+'" style="color:#185fa5;text-decoration:underline;cursor:pointer">'+esc(r.name)+'</span>'+(isBuy(r)?'<span class="mt-buy">내일 매수</span>':'')+(r.thin===true?' <span class="mt-add" title="그날 거래량 상위에도 거래대금 상위에도 들지 못했지만, 앞 날짜 목록에 있어 이어서 검사해 통과한 줄">거래 줄어듦</span>':'')+'</td>'
+      return '<tr data-k="'+esc(r.code+'|'+r.tf)+'"><td class="mt-wrap"><span class="mt-name" data-code="'+esc(r.code)+'" data-tf="'+esc(r.tf)+'" style="color:#185fa5;text-decoration:underline;cursor:pointer">'+esc(r.name)+'</span>'+(bst(r)?'<span class="mt-buy'+bst(r)[2]+'">'+bst(r)[1]+'</span>':'')+(r.thin===true?' <span class="mt-add" title="그날 거래량 상위에도 거래대금 상위에도 들지 못했지만, 앞 날짜 목록에 있어 이어서 검사해 통과한 줄">거래 줄어듦</span>':'')+'</td>'
         +'<td>'+(r.streak==null?'—':(isDup(r)?'<b>'+esc(r.streak)+'</b>일째'+(r.tfNew?' <span class="mt-add">봉 추가</span>':''):'<span style="color:#0B5E53">신규</span>'))+wsub+'</td>'
         +'<td class="mt-c" title="'+esc(r.market)+'">'+esc(MT_MK[r.market]||r.market)+'</td>'
         +'<td class="mt-wrap">'+tcell+'</td>'
@@ -964,7 +971,7 @@ function paintMeet(){
     // 좁은 창에서 표 상자를 가로로 밀면 머리줄과 다른 표도 같이 움직인다(아래 scroll 듣기).
     h+='<div class="mt-head"><table>'+cols+thead+'</table></div>';
     var tbl=function(a){ return a.length?'<div class="mt-box" style="margin-bottom:18px"><table>'+cols+'<tbody>'+a.map(line).join('')+'</tbody></table></div>':'<div style="margin-bottom:18px"></div>'; };
-    if(rBuy.length) h+='<div class="mt-hd"><span class="mt-pill" style="background:#D92D20;color:#fff">내일 매수</span>'+rBuy.length+'줄 · '+nBuy+'종목</div>'+tbl(rBuy);
+    if(rBuy.length) h+='<div class="mt-hd">'+buyTxt+' · '+rBuy.length+'줄</div>'+tbl(rBuy);
     h+='<div class="mt-hd"><span class="mt-pill" style="background:#D9F0EA;color:#0B5E53">신규</span>'+rNew.length+'줄 · '+nStk(rNew)+'종목</div>'+tbl(rNew)
       +'<div class="mt-hd"><span class="mt-pill" style="background:#E8ECF1;color:#33475B">중복</span>'+rDup.length+'줄 · 어제도 목록에 있던 종목</div>'+tbl(rDup);
   }
