@@ -616,6 +616,10 @@ W_PCT = 7.0; W_DAYS = 40; W_BACK = 100
 #   W_BUY 일째가 사는 날이다. ok 인 것만 st 를 붙인다: n = W_BUY - 1 → 'pre'(내일 매수, buy = True), W_BUY → 'day'(오늘 매수일), W_BUY + 1 → 'p1', W_BUY + 2 → 'p2'. 그 밖은 None.
 #   n 이 W_BUY 이상이면 bc = 사는 날(W_BUY 일째) 종가, bpct = 그 종가에서 그 목록 날짜 종가까지 %. 그 목록 날짜까지의 일봉으로만 본다.
 W_BUY = 4
+# 주봉 W자(wwUp · ww · wwb): 위와 같은 방법을 주봉에 그대로 쓴다. 2주선 = (이번 주 종가 + 지난주 종가) / 2, 되돌림 W_PCT %, 창 W_DAYS 봉(주), W_BUY 주째가 사는 주.
+#   주봉은 회원용 웹의 주봉 탭과 같은 봉(upto — 이번 주 봉은 그 목록 날짜까지의 일봉으로 만든 것). 날짜는 그 주 봉의 날짜.
+#   wwb.st: 'pre' 다음 주 매수 · 'day' 이번 주 매수 · 'p1' 매수 주 +1 · 'p2' 매수 주 +2 (봉우리가 확인된 것만).
+#   겹침(x) = 일봉 wb.st 가 있고(내일 매수 · 오늘 매수일 · +1 · +2) 주봉 wwb.st 가 'pre' 또는 'day' 인 종목.
 
 
 def w_zig(m2, s, e):
@@ -636,6 +640,19 @@ def w_stock(dy, day):
     """한 종목의 일봉 → 그 목록 날짜의 판정 {'wUp': 참/거짓, 'w': W자가 있으면 그 두 골과 사이 봉우리(없으면 None)}. 그날 봉이 없거나 봉이 모자라면 None"""
     bars = [b for b in sorted(dy or [], key=lambda b: b['d']) if b['d'] <= day]; n = len(bars) - 1
     if n < W_DAYS + 5 or bars[-1]['d'] != day: return None
+    return w_bars(bars)
+
+
+def ww_stock(wk, dy, day, week_of):
+    """한 종목의 주봉 → 그 목록 날짜의 주봉 판정(w_stock 과 같은 모양). 그 주 봉이 없거나 봉이 모자라면 None"""
+    bars = sorted(upto(wk, dy, None, day, week_of)[0], key=lambda b: b['d']); n = len(bars) - 1
+    if n < W_DAYS + 5 or week_of(bars[-1]['d']) != week_of(day): return None
+    return w_bars(bars)
+
+
+def w_bars(bars):
+    """봉 목록(마지막 봉이 판정하는 봉) → {'wUp', 'w', 'wb'}"""
+    n = len(bars) - 1
     c = [b['c'] for b in bars]; m2 = [c[0]] + [(c[i] + c[i - 1]) / 2 for i in range(1, len(c))]
     s = max(1, n - W_BACK)
     piv = [p for p in w_zig(m2, s, n) if p[0] != s]
@@ -665,6 +682,45 @@ def w_count(bars, m2, piv, z, n):
     bc = bars[kd + W_BUY]['c'] if cnt is not None and cnt >= W_BUY else None
     return {'pd': bars[k]['d'], 'p': round(m2[k], 2), 'ok': ok, 'kd': bars[kd]['d'] if kd is not None else None, 'n': cnt, 'buy': stg == 'pre', 'st': stg,
             'bc': bc, 'bpct': round((bars[n]['c'] / bc - 1) * 100, 2) if bc else None}
+
+
+def ww_put(doc, wks, dys, week_of):
+    """줄마다 주봉 판정 wwUp · ww · wwb 와 겹침 x 를 넣는다(한 종목의 여러 줄은 같은 값). w_put 뒤에 부른다."""
+    import statistics
+    d = doc['date']; rows = doc.get('rows') or []; memo = {}
+    for r in rows:
+        code = r.get('code')
+        if code not in memo:
+            try: memo[code] = ww_stock(wks.get(code), dys.get(code), d, week_of)
+            except Exception: memo[code] = None
+        g = memo[code]
+        r['wwUp'] = g['wUp'] if g else None
+        r['ww'] = g['w'] if g else None
+        r['wwb'] = g.get('wb') if g else None
+        r['x'] = bool((r.get('wb') or {}).get('st') and (r.get('wwb') or {}).get('st') in ('pre', 'day'))
+    st = {}
+    for r in rows: st[r.get('code')] = r
+    up = [r for r in st.values() if r['wwUp'] is True]; wb = [r['wwb'] for r in up if r.get('wwb')]
+    gaps = []
+    for r in up:
+        try:
+            ds = [b['d'] for b in sorted(upto(wks.get(r['code']), dys.get(r['code']), None, d, week_of)[0], key=lambda b: b['d'])]
+            gaps.append(ds.index(r['ww']['t2d']) - ds.index(r['ww']['t1d']))
+        except Exception: pass
+    c = {'stocks': len(st), 'upStocks': len(up), 'upRows': sum(1 for r in rows if r['wwUp'] is True), 'noCalc': sum(1 for r in st.values() if r['wwUp'] is None),
+         'gapMed': statistics.median(gaps) if gaps else None, 'gapMin': min(gaps) if gaps else None, 'gapMax': max(gaps) if gaps else None,
+         'stg': {k: sum(1 for x in wb if x.get('st') == k) for k in ('pre', 'day', 'p1', 'p2')},
+         'unconf': sum(1 for x in wb if x['n'] is not None and not x['ok']), 'none': sum(1 for x in wb if x['n'] is None),
+         'both': sum(1 for r in st.values() if r['wwUp'] is True and r.get('wUp') is True), 'x': sum(1 for r in st.values() if r['x'])}
+    doc.setdefault('counts', {})['ww'] = c
+    return c
+
+
+def ww_line(c):
+    g = c['stg']
+    return (f"주봉 W자(창 {W_DAYS}주 · 꺾임 {W_PCT:g}%): 종목 {c['stocks']} 가운데 {c['upStocks']} (줄 {c['upRows']}) / 계산 못 한 종목 {c['noCalc']} / 두 골 사이 주 수 가운데값 {c['gapMed']} (가장 짧음 {c['gapMin']} · 가장 긺 {c['gapMax']})"
+            f" / 다음 주 매수 {g['pre']} · 이번 주 매수 {g['day']} · 매수 주 +1 {g['p1']} · 매수 주 +2 {g['p2']} · 미확인 {c['unconf']} · 아직 안 꺾임 {c['none']}"
+            f" / 일봉 W 와 주봉 W 둘 다 {c['both']} / 일봉 · 주봉 매수 겹침 {c['x']}")
 
 
 def w_put(doc, dys):
@@ -710,19 +766,21 @@ def w_fill(st):
     codes = sorted({r.get('code') for doc in docs.values() for r in ((doc or {}).get('rows') or [])})
     try: fetch, week_of = load_ls()
     except RuntimeError as e: raise SystemExit(f"{e} — 저장하지 않고 끝냄")
-    t0 = time.time(); dys = {}; nofetch = 0
+    t0 = time.time(); dys = {}; wks = {}; nofetch = 0
     for c in codes:                                          # LS 호출 한도 때문에 하나씩 차례로
         b3 = fetch(c)
         if b3 is None or not b3[1]: nofetch += 1
-        else: dys[c] = b3[1]
+        else: dys[c] = b3[1]; wks[c] = b3[0]
     print(f"봉 받기: {len(codes)}종목 · 못 받음 {nofetch} · {int(time.time() - t0)}초", flush=True)
     if nofetch > len(codes) * 0.1: raise SystemExit("봉을 받지 못한 종목이 많음 — 저장하지 않고 끝냄")
     for d in dates:
         doc = docs[d]
         if not doc: continue
         c = w_put(doc, dys)
+        cw = ww_put(doc, wks, dys, week_of)
         st.put('meet_days', d, doc)
         print(f"{d} 채우기: " + w_line(c), flush=True)
+        print(f"{d} 채우기: " + ww_line(cw), flush=True)
     st.close()
 
 
@@ -974,7 +1032,7 @@ def main():
         nav = list(ex.map(lambda it: naver_day(it['code'], day), items))
 
     call = new_counts(); cvol = new_counts(); cval = new_counts(); ccar = new_counts()   # 단계 건수: 합친 대상 / 거래량 상위 / 거래대금 상위 / 앞 날짜 목록에서 이어 검사
-    rows = []; nofetch = 0; nobar = 0; t0 = time.time(); dys = {}
+    rows = []; nofetch = 0; nobar = 0; t0 = time.time(); dys = {}; wks = {}
     for it, d1 in zip(items, nav):                        # LS 호출 한도 때문에 하나씩 차례로
         b3 = fetch(it['code'])
         if b3 is None: nofetch += 1; continue
@@ -983,7 +1041,7 @@ def main():
         if got:
             dn, up = sig_counts(d1, day)                  # 지난 40거래일 · 그날 종가의 위아래 10% 안에서 나온 신호만
             for v in got: v['down'] = dn; v['up'] = up
-            rows += got; dys[it['code']] = b3[1]
+            rows += got; dys[it['code']] = b3[1]; wks[it['code']] = b3[0]
     secs = int(time.time() - t0)
     print(f"봉 받기·계산: {len(items)}종목 {secs}초", flush=True)
     if nofetch + nobar > len(items) * 0.1:
@@ -1007,6 +1065,10 @@ def main():
     except Exception:
         wc = None
         for r in rows: r['wUp'] = None; r['w'] = None; r['wb'] = None
+    try: wwc = ww_put(doc, wks, dys, week_of)             # 줄마다 주봉 W자 판정과 일봉 · 주봉 매수 겹침을 넣는다. 실패해도 나머지는 그대로 쌓는다
+    except Exception:
+        wwc = None
+        for r in rows: r['wwUp'] = None; r['ww'] = None; r['wwb'] = None; r['x'] = False
     st.put('meet_days', day, doc)
     dates = sorted(set(dates + [day]))
     st.put('meet_meta', 'dates', {'list': dates})
@@ -1018,6 +1080,7 @@ def main():
     print(f"  앞 날짜 {pd or '없음'} 와 비교: " + streak_line(sc), flush=True)
     print("  " + fixed_line(fc), flush=True)
     print("  " + (w_line(wc) if wc else "W자 저점 높아짐: 계산 실패(나머지는 그대로 쌓음)"), flush=True)
+    print("  " + (ww_line(wwc) if wwc else "주봉 W자: 계산 실패(나머지는 그대로 쌓음)"), flush=True)
     name = {'60': '60분봉', 'D': '일봉', 'W': '주봉'}
     for label, cs in (("합친 대상", call), ("거래량 상위", cvol), ("거래대금 상위", cval), ("앞 날짜 목록에서 이어 검사", ccar)):
         for tf, _, _ in TFS:
