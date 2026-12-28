@@ -44,7 +44,7 @@ concurrency:
 jobs:
   meet_am:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 130   # 늦게 열리는 날(10:15 에 받는 날)에도 8시 27분 실행이 기다릴 수 있게
     steps:
       - name: 코드 가져오기
         uses: actions/checkout@v4

@@ -41,6 +41,8 @@ import track as T
 _KST = T._KST
 SLOT = "0915"
 OPEN_HM = "0900"
+# 정규시장이 늦게 열리는 날: 날짜 → (여는 시각, 받는 시각). 그날만 SLOT · OPEN_HM 을 바꿔 쓴다 (admin.html 의 MT_OPEN, api/admin.py 의 _LATE_OPEN 과 같은 날짜)
+LATE_OPEN = {"20270104": ("1000", "1015")}   # 새해 첫 거래일 10:00 개장 → 10:15 에 받는다
 
 
 def read(st, coll, key):
@@ -187,7 +189,12 @@ def fill(st, mdate, old):
 
 
 def main():
+    global SLOT, OPEN_HM
     a = sys.argv[1:]
+    late = LATE_OPEN.get(_dt.datetime.now(_KST).strftime("%Y%m%d"))
+    if late:
+        OPEN_HM, SLOT = late
+        print(f"오늘은 {OPEN_HM[:2]}:{OPEN_HM[2:]} 개장 — {SLOT[:2]}:{SLOT[2:]} 기준으로 받음", flush=True)
     dry = a[a.index("--dry") + 1] if "--dry" in a else None
     test = "--test" in a; redo = "--redo" in a
     st = T.FileStore(dry) if dry else T.FireStore()

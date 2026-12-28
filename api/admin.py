@@ -109,6 +109,9 @@ def _twin(date):
     out.update({'date':date,'doc':s.to_dict() if s.exists else None})
     return out
 
+# 정규시장이 늦게 열리는 날: 날짜 → 여는 시각 (admin.html 의 MT_OPEN, meet_am.py 의 LATE_OPEN 과 같은 값)
+_LATE_OPEN={"20270104":"1000"}   # 새해 첫 거래일 10:00 개장
+
 def _meetpx(date):
     """녹색선 만남 목록 종목의 현재가와 전일 대비 % (네이버 종목별 시세, 50종목씩 나눠 받는다). 아무것도 저장하지 않는다.
     정규장 시간(한국 평일 09:00 ~ 15:30)이 아니면 받지 않고 closed 만 돌려준다.
@@ -117,7 +120,7 @@ def _meetpx(date):
     from concurrent.futures import ThreadPoolExecutor
     n=_auth.now().astimezone(_auth._KST)
     out={'date':'','at':n.strftime("%H:%M:%S"),'today':n.strftime("%Y-%m-%d"),'tday':'','closed':False,'px':{}}
-    if n.weekday()>=5 or not ("0900"<=n.strftime("%H%M")<="1530"):
+    if n.weekday()>=5 or not (_LATE_OPEN.get(n.strftime("%Y%m%d"),"0900")<=n.strftime("%H%M")<="1530"):
         out['closed']=True; return out
     db=_auth.db()
     d=db.collection('meet_meta').document('dates').get()

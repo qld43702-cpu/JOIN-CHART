@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1798418095 -->
+<!-- BUILD:1798421717 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -801,7 +801,31 @@ function mtKst(){ return new Date(Date.now()+9*3600000); }
 // 기준일(MT_CUR) = 오늘이 거래일이면 오늘, 아니면 그 앞의 마지막 거래일. 매수일이 기준일의 다음 거래일 = 내일 매수, 기준일 = 오늘 매수, 1 · 2거래일 전 = 매수일 +1 · +2, 그 밖은 묶음에서 뺀다.
 // 주봉은 목록 날짜가 속한 주에서 (MT_BUYN − 꺾임 몇 주째) 주 뒤가 매수 주이고, 오늘이 속한 주(월요일 시작)와 견준다.
 var MT_BUYN=4;                                           // meet.py 의 W_BUY 와 같은 값
-var MT_HOL={'20261225':1,'20261231':1,'20270101':1,'20270205':1,'20270208':1,'20270301':1,'20270505':1,'20270513':1,'20270816':1,'20270914':1,'20270915':1,'20270916':1,'20271004':1,'20271011':1,'20271227':1,'20271231':1};
+// 휴장일 표 (평일에 걸리는 날만. 토 · 일은 따로 거른다). 임시공휴일 · 선거일이 생기면 아래에 한 줄만 더한다.
+// 출처: 우주항공청 「2027년 월력요항」 보도자료(2026-06-29) · 한국천문연구원 천문우주지식정보 달력자료(월력요항) 2027년 표 · 한국거래소 연말 시장운영 일정 보도(2026-12-17: 12/31 연말 휴장, 2027-01-04 10시 개장).
+// 확인한 날짜: 2026-12-28. 한국거래소의 2027년 휴장일 안내 쪽은 열리지 않아 견주지 못했다 — 2027-12-31(연말 휴장일)은 거래소가 그해 12월에 지정해 알리는 날이라 그때 다시 본다.
+var MT_HOL={};
+[ '20261225',   // 기독탄신일
+  '20261231',   // 연말 휴장일
+  '20270101',   // 1월 1일
+  '20270208',   // 설날 연휴 (2/6 토 · 2/7 일 · 2/8 월)
+  '20270209',   // 설날 대체공휴일
+  '20270301',   // 3 · 1절
+  '20270503',   // 노동절(5/1 토) 대체공휴일
+  '20270505',   // 어린이날
+  '20270513',   // 부처님오신날
+  '20270719',   // 제헌절(7/17 토) 대체공휴일
+  '20270816',   // 광복절(8/15 일) 대체공휴일
+  '20270914',   // 추석 연휴
+  '20270915',   // 추석
+  '20270916',   // 추석 연휴
+  '20271004',   // 개천절(10/3 일) 대체공휴일
+  '20271011',   // 한글날(10/9 토) 대체공휴일
+  '20271227',   // 기독탄신일(12/25 토) 대체공휴일
+  '20271231'    // 연말 휴장일
+].forEach(function(d){ MT_HOL[d]=1; });
+// 정규시장이 늦게 열리는 날: 날짜 → 여는 시각(HHMM). 장중 현재가 받기를 이 시각부터 한다 (api/admin.py 의 _LATE_OPEN, meet_am.py 의 LATE_OPEN 과 같은 값)
+var MT_OPEN={'20270104':1000};   // 새해 첫 거래일 10:00 개장
 var MT_DAY='', MT_CUR='', MT_BSC={};
 var MT_BST={pre:[0,'내일 매수',''],day:[1,'오늘 매수일',' o'],p1:[2,'매수일 +1',' g'],p2:[3,'매수일 +2',' g']};
 var MT_WST={pre:[0,'다음 주 매수',''],day:[1,'이번 주 매수',' o'],p1:[2,'매수 주 +1',' g'],p2:[3,'매수 주 +2',' g']};
@@ -834,7 +858,7 @@ function mtWst(r){
   var off=(MT_BUYN-n)-Math.round((mtDt(mtWk0(MT_DAY))-mtDt(mtWk0(MT.date)))/(7*86400000));
   return (off<=1&&off>=-2)?MT_WST[MT_STK[1-off]]:null;
 }
-function mtHours(){ var k=mtKst(), wd=k.getUTCDay(), hm=k.getUTCHours()*100+k.getUTCMinutes(); return wd>=1&&wd<=5&&hm>=900&&hm<=1530; }
+function mtHours(){ var k=mtKst(), wd=k.getUTCDay(), hm=k.getUTCHours()*100+k.getUTCMinutes(); return wd>=1&&wd<=5&&hm>=(MT_OPEN[mtYmd(k)]||900)&&hm<=1530; }
 function mtLiveOn(){ var pg=document.getElementById('page-meet'); return !!(MT&&MT.dates&&MT.dates.length&&MT.date===MT.dates[0]&&pg&&pg.classList.contains('on')&&!document.hidden); }
 // 표 위 한 줄: 현재가 기준 시각 · 다음 받기까지 남은 시간(또는 받기 실패) · 선과 판정을 계산한 날짜
 function mtStat(){
@@ -888,6 +912,7 @@ function paintMeet(){
   var all=(MT.rows||[]).slice();
   MT_DAY=mtYmd(mtKst()); MT_CUR=MT_DAY; while(!mtIsT(MT_CUR)) MT_CUR=mtAdd(MT_CUR,-1); MT_BSC={};   // 오늘 · 기준일(오늘이 거래일이 아니면 그 앞 거래일)
   var AM=(MT.am&&MT.am.themes&&MT.am.stocks)?MT.am:null;      // 아침 자료
+  var amSlot=(AM&&/^\d{4}$/.test(String(AM.slot||'')))?String(AM.slot).slice(0,2)+':'+String(AM.slot).slice(2):'09:15';   // 아침 자료를 받은 기준 시각 (늦게 열리는 날은 10:15)
   var amTh={}, amN={}; if(AM) AM.themes.forEach(function(t){ amTh[t.name]=t.chg; amN[t.name]=t.n; });
   var PAST=(AM&&AM.past)?AM.past:null;                       // 이 목록에는 없지만 그 전 목록에 걸렸던 종목들 (이 방법으로 쌓은 아침 자료에만 있다)
   var amOf=function(r){ var x=AM&&AM.stocks[r.code]; return (x&&x.chg!=null)?x.chg:null; };   // 그 종목의 아침 전일 대비 %
@@ -964,7 +989,7 @@ function paintMeet(){
     h+='<div class="mt-thbox"><div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;font-size:15px;color:#4A5A6B">'
       +'<strong style="color:#1B2A3A;font-size:16px">지금 도는 테마</strong>'
       +(AM?'<span class="mt-seg"><button type="button" class="mt-od'+(MT_ASC?'':' on')+'" data-a="0" title="아침 등락률이 높은 순">내림 순</button><button type="button" class="mt-od'+(MT_ASC?' on':'')+'" data-a="1" title="아침 등락률이 낮은 순">오름 순</button></span>':'')
-      +'<span>'+(AM?'09:15 기준 (받은 시각 '+esc(amHm)+')'+(AM.test?' · 시험 저장분':''):'아침 자료 없음 · 글 수 순')+'</span>'
+      +'<span>'+(AM?amSlot+' 기준 (받은 시각 '+esc(amHm)+')'+(AM.test?' · 시험 저장분':''):'아침 자료 없음 · 글 수 순')+'</span>'
       +'<label style="display:flex;align-items:center;gap:6px">상위 <input type="number" id="mtN" min="1" max="'+TH.length+'" value="'+MT_N+'" style="font:inherit;width:64px;min-height:40px;padding:4px 8px;border:1px solid #CFD8E1;border-radius:8px;box-sizing:border-box"> 개</label>'
       +'<span>갱신 '+esc(trDay(MT.theme.date||''))+'</span></div>'
       ;
@@ -1027,7 +1052,7 @@ function paintMeet(){
         +'<td class="mt-r mt-g">'+(r.valRank==null?'—':esc(r.valRank))+'</td><td class="mt-r">'+(r.volRank==null?'—':esc(r.volRank))+'</td></tr>';
     };
     // 칸 이름: [보이는 이름(\n = 줄 바꿈), 원래 이름(줄였을 때만 — 마우스를 올리면 보인다), 칸 모양]
-    var heads=[['종목'],['며칠째'],['시장','','mt-c'],['테마 / 업종'],['봉','','mt-c'],['함께','함께 통과한 봉','mt-c'],['아침 %','아침 09:15 전일 대비 등락률','mt-r mt-g'],['현재가','','mt-r'],['목표가','','mt-r'],['남은 %','','mt-r'],
+    var heads=[['종목'],['며칠째'],['시장','','mt-c'],['테마 / 업종'],['봉','','mt-c'],['함께','함께 통과한 봉','mt-c'],['아침 %','아침 '+amSlot+' 전일 대비 등락률','mt-r mt-g'],['현재가','','mt-r'],['목표가','','mt-r'],['남은 %','','mt-r'],
       ['고정 위험선','목록에 이어서 걸려 있는 동안의 첫날 위험선과 잡은 날짜','mt-r mt-g'],['위험선','','mt-r mt-g'],['위험선 %','위험선까지 %','mt-r'],['판정','60분 · 일 · 주 판정','mt-g'],
       ['하향','하향 횟수','mt-r mt-g'],['상방','상방 횟수','mt-r'],['대금\n순위','거래대금 순위','mt-r mt-g'],['량\n순위','거래량 순위','mt-r']];
     var cols='<colgroup>'+MT_W.map(function(w){ return '<col style="width:'+w+'%">'; }).join('')+'</colgroup>';
