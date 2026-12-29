@@ -622,9 +622,9 @@ W_BUY = 4
 #   겹침(x) = 일봉 wb.st 가 있고(내일 매수 · 오늘 매수일 · +1 · +2) 주봉 wwb.st 가 'pre' 또는 'day' 인 종목.
 
 
-def w_zig(m2, s, e):
-    """m2[s..e] 의 꺾임들 [(자리, 'P' 봉우리 | 'T' 골)]. 끝값에서 그 끝값의 W_PCT % 이상 되돌아서야 꺾임이다."""
-    k = W_PCT / 100.0; piv = []; hi = lo = m2[s]; hi_i = lo_i = s; dirn = 0
+def w_zig(m2, s, e, pct=None):
+    """m2[s..e] 의 꺾임들 [(자리, 'P' 봉우리 | 'T' 골)]. 끝값에서 그 끝값의 W_PCT % 이상 되돌아서야 꺾임이다. (pct 를 주면 그 크기로 — 5일선 W 가 쓴다)"""
+    k = (W_PCT if pct is None else pct) / 100.0; piv = []; hi = lo = m2[s]; hi_i = lo_i = s; dirn = 0
     for i in range(s + 1, e + 1):
         v = m2[i]
         if dirn >= 0 and v > hi: hi = v; hi_i = i
@@ -760,6 +760,79 @@ def w_line(c):
             + f" · 미확인 {(c.get('cnt') or {}).get('unconf', 0)} · 아직 안 꺾임 {(c.get('cnt') or {}).get('none', 0)}")
 
 
+# ───────────── 5일선 W (이 메뉴만. "W자 저점 높아짐"(2일선) · 매수일 카운트 · 통과 조건은 그대로) ─────────────
+# 5일선 m5[i] = 종가 5일 평균. 저점 = 5일선이 내려가다 올라선 자리, 고점 = 올라가다 내려선 자리.
+#   잔 흔들림은 거른다: 5일선이 끝값에서 W5_PCT % 이상 되돌아서야 꺾임이다(w_zig 와 같은 방법, 크기만 다르다). 저점은 다시 올라선 것이 확인된 것만 센다.
+#   가장 최근 두 저점 가운데 뒤의 저점이 더 높고, 두 저점과 그 사이 고점이 최근 W_DAYS 거래일 안에 있으면 w5Up = True.
+#   w5 = {t1d t1 첫 저점 · pd p 사이 고점 · t2d t2 두 번째 저점 · pct · bd 돌파한 날(두 번째 저점 뒤 5일선이 사이 고점보다 처음 높아진 날, 없으면 None)}
+# 매수일 카운트(w5b — w5Up 이고 돌파까지 한 종목만): 봉우리 = 돌파한 날부터 그 목록 날짜까지 2일선이 가장 높은 자리(되돌림 확인을 기다리지 않는다.
+#   2일선이 그 봉우리를 다시 넘으면 새 봉우리에서 다시 센다). 꺾인 봉 = 봉우리 뒤 2일선이 처음 내려간 봉, 그다음 봉이 1일째, W_BUY 일째가 사는 날.
+#   두 번째 저점 뒤에 5일선이 그 저점 아래로 내려갔으면 세지 않는다(w5b = None).
+#   w5b = {pd p 봉우리 · kd 꺾인 봉 · n 몇 일째 · st 'pre' | 'day' | 'p1' | 'p2' | None · buy · bc 사는 날 종가 · bpct}
+W5_PCT = 2.0
+
+
+def w5_stock(dy, day):
+    """한 종목의 일봉 → 그 목록 날짜의 5일선 W 판정 {'w5Up', 'w5', 'w5b'}. 그날 봉이 없거나 봉이 모자라면 None"""
+    bars = [b for b in sorted(dy or [], key=lambda b: b['d']) if b['d'] <= day]; n = len(bars) - 1
+    if n < W_DAYS + 5 or bars[-1]['d'] != day: return None
+    c = [b['c'] for b in bars]; m2 = [c[0]] + [(c[i] + c[i - 1]) / 2 for i in range(1, len(c))]
+    m5 = [c[0]] * 4 + [sum(c[i - 4:i + 1]) / 5 for i in range(4, len(c))]
+    s = max(4, n - W_BACK)
+    piv = [p for p in w_zig(m5, s, n, W5_PCT) if p[0] != s]
+    tr = [k for k, p in enumerate(piv) if p[1] == 'T']
+    no = {'w5Up': False, 'w5': None, 'w5b': None}
+    if len(tr) < 2: return no
+    a, b = piv[tr[-2]][0], piv[tr[-1]][0]
+    if a < n - W_DAYS + 1: return no                                     # 첫 저점이 최근 W_DAYS 거래일 밖
+    pk = piv[tr[-2] + 1][0]
+    brk = next((j for j in range(b + 1, n + 1) if m5[j] > m5[pk]), None)
+    w = {'t1d': bars[a]['d'], 't1': round(m5[a], 2), 'pd': bars[pk]['d'], 'p': round(m5[pk], 2), 't2d': bars[b]['d'], 't2': round(m5[b], 2),
+         'pct': round((m5[b] / m5[a] - 1) * 100, 2), 'bd': bars[brk]['d'] if brk is not None else None}
+    up = m5[b] > m5[a]; wb = None
+    if up and brk is not None and not any(m5[j] < m5[b] for j in range(b + 1, n + 1)):
+        k = brk
+        for i in range(brk + 1, n + 1):
+            if m2[i] > m2[k]: k = i
+        kd = next((j for j in range(k + 1, n + 1) if m2[j] < m2[j - 1]), None)
+        cnt = None if kd is None else n - kd
+        stg = {W_BUY - 1: 'pre', W_BUY: 'day', W_BUY + 1: 'p1', W_BUY + 2: 'p2'}.get(cnt)
+        bc = bars[kd + W_BUY]['c'] if cnt is not None and cnt >= W_BUY else None
+        wb = {'pd': bars[k]['d'], 'p': round(m2[k], 2), 'kd': bars[kd]['d'] if kd is not None else None, 'n': cnt, 'buy': stg == 'pre', 'st': stg,
+              'bc': bc, 'bpct': round((bars[n]['c'] / bc - 1) * 100, 2) if bc else None}
+    return {'w5Up': up, 'w5': w, 'w5b': wb}
+
+
+def w5_put(doc, dys):
+    """줄마다 w5Up · w5 · w5b 를 넣는다(한 종목의 여러 줄은 같은 값). 계산하지 못한 종목의 줄은 w5Up = None. w_put 뒤에 부른다."""
+    d = doc['date']; rows = doc.get('rows') or []; memo = {}
+    for r in rows:
+        code = r.get('code')
+        if code not in memo:
+            try: memo[code] = w5_stock(dys.get(code), d)
+            except Exception: memo[code] = None
+        g = memo[code]
+        r['w5Up'] = g['w5Up'] if g else None
+        r['w5'] = g['w5'] if g else None
+        r['w5b'] = g['w5b'] if g else None
+    st = {}
+    for r in rows: st[r.get('code')] = r
+    up = [r for r in st.values() if r['w5Up'] is True]; wb = [r['w5b'] for r in up if r.get('w5b')]
+    c = {'pct': W5_PCT, 'days': W_DAYS, 'rows': len(rows), 'stocks': len(st), 'upRows': sum(1 for r in rows if r['w5Up'] is True), 'upStocks': len(up),
+         'noCalc': sum(1 for r in st.values() if r['w5Up'] is None), 'brk': sum(1 for r in up if (r.get('w5') or {}).get('bd')),
+         'both': sum(1 for r in rows if r['w5Up'] is True and r.get('wUp') is True), 'only': sum(1 for r in rows if r['w5Up'] is True and r.get('wUp') is not True),
+         'stg': {k: sum(1 for x in wb if x.get('st') == k) for k in ('pre', 'day', 'p1', 'p2')}}
+    doc.setdefault('counts', {})['w5'] = c
+    return c
+
+
+def w5_line(c):
+    g = c['stg']
+    return (f"5일선 W(일봉 · 최근 {c['days']}거래일 · 꺾임 {c['pct']:g}%): 줄 {c['rows']} 가운데 {c['upRows']} (종목 {c['stocks']} 가운데 {c['upStocks']}) / 계산 못 한 종목 {c['noCalc']}"
+            f" / 돌파한 종목 {c['brk']} / 2일선 W 와 겹치는 줄 {c['both']} · 5일선 W 로만 맞는 줄 {c['only']}"
+            f" / 내일 매수 {g['pre']} · 오늘 매수일 {g['day']} · 매수일 +1 {g['p1']} · 매수일 +2 {g['p2']} 종목")
+
+
 def w_fill(st):
     """이미 쌓인 모든 날짜의 줄에 wUp · w 를 채운다. 목록에 걸린 종목의 봉을 한 번씩 받아, 날짜마다 그 날짜까지의 일봉으로 본다. 다른 값은 그대로."""
     dates = sorted(st.all('meet_meta').get('dates', {}).get('list', []))
@@ -780,10 +853,12 @@ def w_fill(st):
         doc = docs[d]
         if not doc: prev = None; pd = None; continue
         c = w_put(doc, dys)
+        c5 = w5_put(doc, dys)
         cw = ww_put(doc, wks, dys, week_of)
         cd = drop_put(doc, prev, pd, lambda x: drop_why(S, b3s.get(x['code']), d, week_of, x))   # 탈락도 같이 채운다 (앞 날짜부터 차례로)
         st.put('meet_days', d, doc)
         print(f"{d} 채우기: " + w_line(c), flush=True)
+        print(f"{d} 채우기: " + w5_line(c5), flush=True)
         print(f"{d} 채우기: " + ww_line(cw), flush=True)
         print(f"{d} 채우기: " + drop_line(cd), flush=True)
         prev = doc; pd = d
@@ -1153,6 +1228,10 @@ def main():
     except Exception:
         wc = None
         for r in rows: r['wUp'] = None; r['w'] = None; r['wb'] = None
+    try: w5c = w5_put(doc, dys)                            # 줄마다 5일선 W 판정과 그 매수일 카운트를 넣는다. 실패해도 나머지는 그대로 쌓는다
+    except Exception:
+        w5c = None
+        for r in rows: r['w5Up'] = None; r['w5'] = None; r['w5b'] = None
     try: wwc = ww_put(doc, wks, dys, week_of)             # 줄마다 주봉 W자 판정과 일봉 · 주봉 매수 겹침을 넣는다. 실패해도 나머지는 그대로 쌓는다
     except Exception:
         wwc = None
@@ -1173,6 +1252,7 @@ def main():
     print(f"  앞 날짜 {pd or '없음'} 와 비교: " + streak_line(sc), flush=True)
     print("  " + fixed_line(fc), flush=True)
     print("  " + (w_line(wc) if wc else "W자 저점 높아짐: 계산 실패(나머지는 그대로 쌓음)"), flush=True)
+    print("  " + (w5_line(w5c) if w5c else "5일선 W: 계산 실패(나머지는 그대로 쌓음)"), flush=True)
     print("  " + (ww_line(wwc) if wwc else "주봉 W자: 계산 실패(나머지는 그대로 쌓음)"), flush=True)
     print("  " + (drop_line(drc) if drc else "탈락: 계산 실패(나머지는 그대로 쌓음)"), flush=True)
     name = {'60': '60분봉', 'D': '일봉', 'W': '주봉'}
