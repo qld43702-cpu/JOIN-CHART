@@ -80,6 +80,7 @@ def _meet(date):
     s=db.collection(pre+'_days').document(date).get()
     doc=s.to_dict() if s.exists else {}
     out.update({'date':date,'counts':doc.get('counts') or {},'rows':doc.get('rows') or [],'dayUpdatedAt':doc.get('updatedAt') or ''})
+    out['drops']=doc.get('drops') or []                     # 탈락 줄 (meet.py 가 같이 쌓은 것)
     out['theme']=doc.get('theme')                          # 그날 붙인 테마 순위표 (meet.py 가 같이 쌓은 것)
     a=db.collection('meet_am').document(date).get()        # 그 목록에 묶인 아침 자료 (meet_am.py 가 다음 거래일 09:15 에 쌓은 것. 없으면 None)
     out['am']=a.to_dict() if a.exists else None

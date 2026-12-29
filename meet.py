@@ -681,6 +681,7 @@ def w_count(bars, m2, piv, z, n):
     stg = {W_BUY - 1: 'pre', W_BUY: 'day', W_BUY + 1: 'p1', W_BUY + 2: 'p2'}.get(cnt) if ok else None
     bc = bars[kd + W_BUY]['c'] if cnt is not None and cnt >= W_BUY else None
     return {'pd': bars[k]['d'], 'p': round(m2[k], 2), 'ok': ok, 'kd': bars[kd]['d'] if kd is not None else None, 'n': cnt, 'buy': stg == 'pre', 'st': stg,
+            'm2': round(m2[n], 2), 'cf': round(m2[k] * (1 - W_PCT / 100.0), 2),   # 그 목록 날짜의 2일선 값 · 확인선(봉우리의 2일선 값에서 W_PCT % 아래 — 2일선이 여기까지 내려오면 봉우리가 확인된다)
             'bc': bc, 'bpct': round((bars[n]['c'] / bc - 1) * 100, 2) if bc else None}
 
 
@@ -766,22 +767,107 @@ def w_fill(st):
     codes = sorted({r.get('code') for doc in docs.values() for r in ((doc or {}).get('rows') or [])})
     try: fetch, week_of = load_ls()
     except RuntimeError as e: raise SystemExit(f"{e} — 저장하지 않고 끝냄")
-    t0 = time.time(); dys = {}; wks = {}; nofetch = 0
+    S = T.load_site()
+    t0 = time.time(); dys = {}; wks = {}; b3s = {}; nofetch = 0
     for c in codes:                                          # LS 호출 한도 때문에 하나씩 차례로
         b3 = fetch(c)
         if b3 is None or not b3[1]: nofetch += 1
-        else: dys[c] = b3[1]; wks[c] = b3[0]
+        else: dys[c] = b3[1]; wks[c] = b3[0]; b3s[c] = b3
     print(f"봉 받기: {len(codes)}종목 · 못 받음 {nofetch} · {int(time.time() - t0)}초", flush=True)
     if nofetch > len(codes) * 0.1: raise SystemExit("봉을 받지 못한 종목이 많음 — 저장하지 않고 끝냄")
+    prev = None; pd = None
     for d in dates:
         doc = docs[d]
-        if not doc: continue
+        if not doc: prev = None; pd = None; continue
         c = w_put(doc, dys)
         cw = ww_put(doc, wks, dys, week_of)
+        cd = drop_put(doc, prev, pd, lambda x: drop_why(S, b3s.get(x['code']), d, week_of, x))   # 탈락도 같이 채운다 (앞 날짜부터 차례로)
         st.put('meet_days', d, doc)
         print(f"{d} 채우기: " + w_line(c), flush=True)
         print(f"{d} 채우기: " + ww_line(cw), flush=True)
+        print(f"{d} 채우기: " + drop_line(cd), flush=True)
+        prev = doc; pd = d
     st.close()
+
+
+# ───────────── 탈락 (이 메뉴만. 통과 조건과 매수일 세는 방법은 그대로) ─────────────
+# 앞 날짜 목록에서 일봉 매수일 단계가 붙어 있거나(꺾임 W_BUY-1 ~ W_BUY+2 일째, 봉우리 확인) 다음 거래일에 붙을 차례(W_BUY-2 일째, 확인)였던 종목이
+# 그날 목록에 어느 봉으로도 없으면 문서의 drops 에 쌓는다. 한 종목에 하나.
+#   code · name · market · date(빠진 날짜) · pdate(마지막으로 걸린 날짜) · tfs(걸려 있던 봉) · streak(며칠째였는지) · kd(꺾인 봉) · pkd · p(뒤 봉우리)
+#   n = 이 문서의 날짜 기준 꺾임 몇 일째(빠진 뒤에도 하루에 하나씩 센다) · bd = 매수일(W_BUY 일째) 날짜(그 봉이 이미 있을 때만, 아니면 None — 화면이 거래일로 센다)
+#   why = [{tf, t}] 걸려 있던 봉마다 떨어진 자리 한 마디 · close · chg = 빠진 날 종가와 전일 대비 % · themes · sector = 마지막으로 걸린 날의 값
+# 앞 날짜 문서의 drops 는 n 을 하나 올려 이어 온다. n 이 W_BUY+2 를 넘거나(매수일에서 2거래일이 지남) 그 종목이 다시 목록에 걸리면 뺀다.
+def drop_cands(prev):
+    out = {}
+    for r in ((prev or {}).get('rows') or []):
+        wb = r.get('wb') or {}
+        if r.get('wUp') is True and wb.get('ok') and wb.get('n') is not None and W_BUY - 2 <= wb['n'] <= W_BUY + 2:
+            x = out.setdefault(r['code'], {'code': r['code'], 'name': r.get('name'), 'market': r.get('market'), 'tfs': [], 'streak': r.get('streak'),
+                                           'n0': wb['n'], 'kd': wb.get('kd'), 'pkd': wb.get('pd'), 'p': wb.get('p'),
+                                           'themes': json.loads(json.dumps(r.get('themes') or [])), 'sector': r.get('sector')})
+            x['tfs'].append(r.get('tf'))
+    return out
+
+
+def why_tf(raw, blk):
+    """한 봉이 통과 조건의 어디에서 떨어졌는지 한 마디"""
+    done, v = meet_one(raw, blk, 1.0)
+    if v: return '검사 대상 아님'                                      # 조건은 통과하는데 목록에 없음 = 그날 검사받지 못함
+    if 'calc' not in done: return '계산 안 됨'
+    if 'past' not in done: return '흐린 선 없음'
+    if 'above' not in done: return '목표가가 시작 가격 아래'
+    pj = blk['projection']
+    if 'pct30' not in done: return f"남은 % 30 아래({(float(pj['up_target']) / float(blk['chart'][-1]['c']) - 1) * 100:.2f})"
+    if 'noTouch' not in done: return '목표가 도달'
+    return '판정 중립' if judge(pj, blk.get('draws')) == 'flat' else '판정 하방'
+
+
+def drop_why(S, b3, day, week_of, x):
+    """탈락 후보 한 종목(x = drop_cands 의 값)의 그날 값: {'why', 'close', 'chg', 'bd'}"""
+    tfs = x['tfs']
+    if b3 is None: return {'why': [{'tf': tf, 't': '봉을 받지 못함'} for tf in tfs]}
+    wk, dy, h1 = upto(b3[0], b3[1], b3[2], day, week_of)
+    if not dy or dy[-1]['d'] != day: return {'why': [{'tf': tf, 't': '그날 봉 없음'} for tf in tfs]}
+    out = {'close': dy[-1]['c'], 'chg': round((dy[-1]['c'] / dy[-2]['c'] - 1) * 100, 2) if len(dy) > 1 and dy[-2]['c'] else None, 'bd': None}
+    ds = [b['d'] for b in dy]
+    if x.get('kd') in ds and ds.index(x['kd']) + W_BUY < len(ds): out['bd'] = ds[ds.index(x['kd']) + W_BUY]
+    blks = site(S, wk, dy, h1, x.get('market')); raws = {'W': wk, 'D': dy, '60': h1}; why = []
+    for tf in tfs:
+        try: t = why_tf(raws[tf], blks[tf])
+        except Exception: t = '계산 오류'
+        why.append({'tf': tf, 't': t})
+    out['why'] = why
+    return out
+
+
+def drop_put(doc, prev, pd, info):
+    """문서에 drops 를 넣는다. info(x) = 탈락한 종목의 그날 값(drop_why 의 값). w_put 뒤에 부른다."""
+    rows = doc.get('rows') or []; have = {r.get('code') for r in rows}; new = []
+    for c, x in sorted(drop_cands(prev).items()):
+        if c in have: continue
+        w = info(x) or {}
+        v = {k: x[k] for k in ('code', 'name', 'market', 'tfs', 'streak', 'kd', 'pkd', 'p', 'themes', 'sector')}
+        v.update({'date': doc['date'], 'pdate': pd, 'n': x['n0'] + 1, 'why': w.get('why') or [], 'close': w.get('close'), 'chg': w.get('chg'), 'bd': w.get('bd')})
+        new.append(v)
+    newc = {v['code'] for v in new}
+    old = [dict(v, n=v['n'] + 1) for v in ((prev or {}).get('drops') or [])
+           if v.get('n') is not None and v['n'] + 1 <= W_BUY + 2 and v.get('code') not in have and v.get('code') not in newc]
+    doc['drops'] = new + old
+    dist = {}
+    for v in new:
+        for w in v['why']:
+            k = re.sub(r'\(.*\)$', '', w['t']); dist[k] = dist.get(k, 0) + 1
+    st = {}
+    for r in rows: st[r.get('code')] = r
+    wait = sum(1 for r in st.values() if r.get('wUp') is True and (r.get('wb') or {}).get('ok') is False and (r.get('wb') or {}).get('n') in (W_BUY - 2, W_BUY - 1))
+    c = {'prevDate': pd, 'new': len(new), 'carried': len(old), 'why': [{'t': k, 'n': dist[k]} for k in sorted(dist, key=lambda k: -dist[k])], 'wait': wait}
+    doc.setdefault('counts', {})['drop'] = c
+    return c
+
+
+def drop_line(c):
+    return (f"탈락(앞 날짜 {c['prevDate'] or '없음'} 에서 매수일 단계였거나 붙을 차례였다가 빠진 종목): 새로 {c['new']} · 이어 온 것 {c['carried']}"
+            f" / 이유(걸려 있던 봉마다) " + (' · '.join(f"{w['t']} {w['n']}" for w in c['why']) or '없음') + f" / 확인 대기(미확인 {W_BUY - 2} · {W_BUY - 1}일째) {c['wait']}종목")
 
 
 # ───────────── 앞 날짜 목록에서 이어 검사 ─────────────
@@ -1033,8 +1119,10 @@ def main():
 
     call = new_counts(); cvol = new_counts(); cval = new_counts(); ccar = new_counts()   # 단계 건수: 합친 대상 / 거래량 상위 / 거래대금 상위 / 앞 날짜 목록에서 이어 검사
     rows = []; nofetch = 0; nobar = 0; t0 = time.time(); dys = {}; wks = {}
+    dcand = drop_cands(prev); dkeep = {}                  # 탈락 후보(앞 날짜에 매수일 단계였거나 붙을 차례였던 종목)의 봉은 이유를 적을 때 쓰려고 둔다
     for it, d1 in zip(items, nav):                        # LS 호출 한도 때문에 하나씩 차례로
         b3 = fetch(it['code'])
+        if it['code'] in dcand: dkeep[it['code']] = b3
         if b3 is None: nofetch += 1; continue
         got = calc_stock(S, it, b3, day, week_of, [ccar] if it.get('carry') else [call] + ([cvol] if it['volTop'] else []) + ([cval] if it['valTop'] else []))
         if got is None: nobar += 1; continue
@@ -1069,6 +1157,11 @@ def main():
     except Exception:
         wwc = None
         for r in rows: r['wwUp'] = None; r['ww'] = None; r['wwb'] = None; r['x'] = False
+    try:                                                  # 탈락을 넣는다. 실패해도 나머지는 그대로 쌓는다
+        drc = drop_put(doc, prev, pd, lambda x: drop_why(S, dkeep[x['code']], day, week_of, x) if x['code'] in dkeep
+                       else {'why': [{'tf': tf, 't': '검사 대상 아님'} for tf in x['tfs']]})
+    except Exception:
+        drc = None; doc['drops'] = []
     st.put('meet_days', day, doc)
     dates = sorted(set(dates + [day]))
     st.put('meet_meta', 'dates', {'list': dates})
@@ -1081,6 +1174,7 @@ def main():
     print("  " + fixed_line(fc), flush=True)
     print("  " + (w_line(wc) if wc else "W자 저점 높아짐: 계산 실패(나머지는 그대로 쌓음)"), flush=True)
     print("  " + (ww_line(wwc) if wwc else "주봉 W자: 계산 실패(나머지는 그대로 쌓음)"), flush=True)
+    print("  " + (drop_line(drc) if drc else "탈락: 계산 실패(나머지는 그대로 쌓음)"), flush=True)
     name = {'60': '60분봉', 'D': '일봉', 'W': '주봉'}
     for label, cs in (("합친 대상", call), ("거래량 상위", cvol), ("거래대금 상위", cval), ("앞 날짜 목록에서 이어 검사", ccar)):
         for tf, _, _ in TFS:
