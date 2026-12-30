@@ -2,7 +2,8 @@
 #  10분 W — 관리자(users/{uid}.role == "admin") 전용. 아무것도 저장하지 않는다.
 #  GET  /api/w10                      → 지금의 거래대금 상위 TOPN 종목(코스피 + 코스닥 합친 순위, 보통주) — 네이버 시가총액 목록
 #                                       정규장 시간(한국 평일, 늦게 여는 날 표를 따른다)이 아니면 closed 만 돌려준다.
-#  POST /api/w10 {bars:[종목코드…]}    → 종목마다 오늘 정규장의 끝난 10분봉 [[봉이 끝난 시각 HHMM, 종가]…] — 네이버 10분봉(안 되면 네이버 1분봉을 묶는다), 한 번에 TOPN 종목
+#  POST /api/w10 {top:1, keep:[종목코드…]} → GET 과 같고, keep 의 종목이 상위에서 빠졌으면 그 현재가를 px 에 같이 돌려준다
+#  POST /api/w10 {bars:[종목코드…]}    → 종목마다 오늘 정규장의 완성된 10분봉 [[봉이 끝난 시각 HHMM, 종가]…] — 네이버 10분봉(안 되면 네이버 1분봉을 묶는다), 한 번에 TOPN 종목
 #  POST /api/w10 {judge:[종목코드…]}   → 종목마다 60분봉 판정('up' 상방 · 'dn' 하방 · 'flat' 중립 · 계산이 없으면 null)
 #                                       회원용 웹 단기 탭과 같은 봉 · 같은 함수(analyze.py 의 get_60m_kr · build_drawings · resolve_risk · build_projection),
 #                                       판정은 chart-core.js 의 judgeDir 을 옮긴 것(meet.py 의 judge 와 같은 계산).
@@ -63,9 +64,10 @@ def _meet_codes():
         _MEET.clear(); _MEET[day] = sorted({str(r.get('code')) for r in ((s.to_dict() or {}).get('rows') or [])})
     return day, _MEET[day]
 
-def rank():
+def rank(keep=()):
+    """keep = 상위에서 빠졌어도 현재가를 같이 돌려줄 종목(화면이 이미 보여 주고 있는 종목)"""
     n = _kst()
-    out = {'at': n.strftime("%H:%M:%S"), 'today': n.strftime("%Y%m%d"), 'open': _open_at(n), 'closed': _closed(n), 'tday': '', 'top': [], 'meetDate': '', 'meet': []}
+    out = {'at': n.strftime("%H:%M:%S"), 'today': n.strftime("%Y%m%d"), 'open': _open_at(n), 'closed': _closed(n), 'tday': '', 'top': [], 'px': {}, 'meetDate': '', 'meet': []}
     if out['closed']: return out
     with ThreadPoolExecutor(max_workers=12) as ex:
         first = list(ex.map(lambda m: _page(m, 1), ('KOSPI', 'KOSDAQ')))
@@ -81,16 +83,18 @@ def rank():
             rows.append({'code': x['itemCode'], 'name': x.get('stockName') or '', 'mk': 'P' if m == 'KOSPI' else 'D', 'p': p,
                          'chg': _num(x.get('fluctuationsRatio')), 'val': v, 'd': d})
     out['tday'] = days.most_common(1)[0][0] if days else ''
-    rows = sorted([r for r in rows if r['d'] == out['tday']], key=lambda r: -r['val'])[:TOPN]
-    for i, r in enumerate(rows, 1): r['rank'] = i; r.pop('d')
+    allr = sorted([r for r in rows if r['d'] == out['tday']], key=lambda r: -r['val']); rows = allr[:TOPN]
+    for i, r in enumerate(allr, 1): r['rank'] = i; r.pop('d')
     out['top'] = rows
+    kp = set(keep) - {r['code'] for r in rows}
+    out['px'] = {r['code']: {'p': r['p'], 'chg': r['chg'], 'rank': r['rank']} for r in allr if r['code'] in kp}
     try: out['meetDate'], out['meet'] = _meet_codes()
     except Exception: pass
     return out
 
 # ───── 10분봉: 네이버 (LS 를 쓰지 않는다 — 회원용 웹과 한도를 나눠 쓰지 않게) ─────
 NV = 'https://api.stock.naver.com/chart/domestic/item/%s/%s'
-SETTLE = 120        # 봉이 끝나고 이 초가 지나면, 다음 봉이 아직 안 보여도 끝난 봉으로 친다
+SETTLE = 120        # 봉이 끝나고 이 초가 지나야(그리고 다음 봉이 보여야) 완성된 봉으로 친다
 
 def _nget(code, kind):
     rq = urllib.request.Request(NV % (code, kind), headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://m.stock.naver.com/'})
@@ -145,22 +149,19 @@ def _end(t):
     return '%02d%02d' % (m // 60, m % 60)
 
 def bars(codes):
-    """오늘 정규장의 끝난 10분봉 [[봉이 끝난 시각 HHMM, 종가]…]. 네이버 봉의 시각은 시작 시각이라 10분을 더해 끝난 시각으로 적는다.
-    네이버는 봉이 끝난 뒤에도 한동안 값이 덜 찬 채로 온다 → 방금 끝난 봉은 그 종목에 다음 봉이 보일 때만(또는 끝나고 SETTLE 초가 지났을 때) 끝난 봉으로 친다.
-    아직 그렇지 못한 종목은 wait 에 적어 돌려준다(화면이 조금 뒤 그 종목만 다시 청한다). 만들어지는 중인 봉은 넣지 않는다."""
+    """오늘 정규장의 완성된 10분봉 [[봉이 끝난 시각 HHMM, 종가]…]. 네이버 봉의 시각은 시작 시각이라 10분을 더해 끝난 시각으로 적는다.
+    완성된 봉 = 그 종목에 다음 봉이 보이고, 그 봉이 끝난 지 SETTLE 초가 지난 봉 (네이버는 봉이 끝난 뒤에도 한동안 값이 덜 찬 채로 온다).
+    방금 끝나 덜 찬 봉과 만들어지는 중인 봉은 넣지 않는다 — 화면이 1분 뒤 다시 받을 때 자연히 잡힌다."""
     codes = codes[:TOPN]; n = _kst(); today = n.strftime("%Y%m%d"); op = _open_at(n)
     with ThreadPoolExecutor(max_workers=8) as ex: got = list(ex.map(lambda c: _one(c, today, op), codes))
-    n = _kst(); base = '%02d%02d' % (n.hour, n.minute // 10 * 10); late = (n.minute % 10) * 60 + n.second >= SETTLE
-    out = {}; wait = []; src = {'m10': 0, 'm1': 0, 'none': 0}
+    n = _kst(); now = n.hour * 3600 + n.minute * 60 + n.second
+    out = {}; src = {'m10': 0, 'm1': 0, 'none': 0}
     for c, (b, how) in zip(codes, got):
         src[how or 'none'] += 1
         if b is None: continue
         ends = [(_end(x[0]), x[4]) for x in b]
-        newer = any(e > base for e, _ in ends) and ends[-1][0] != base        # 방금 끝난 봉 뒤의 봉이 보인다
-        ok = newer or late
-        out[c] = [[e, v] for e, v in ends if e < base or (e == base and ok)]
-        if not ok: wait.append(c)
-    return {'at': n.strftime("%H:%M:%S"), 'base': base, 'bars': out, 'wait': wait, 'src': src}
+        out[c] = [[e, v] for e, v in ends[:-1] if int(e[:2]) * 3600 + int(e[2:]) * 60 + SETTLE <= now]     # 마지막 봉은 뒤에 봉이 없으므로 뺀다
+    return {'at': n.strftime("%H:%M:%S"), 'bars': out, 'src': src}
 
 # ───── chart-core.js 의 판정(buildSeq · waveShows · judgeDir) — meet.py 의 _seq · _wave · judge 와 같은 계산 ─────
 def _seq(pj, draws, up):
@@ -251,6 +252,7 @@ class handler(BaseHTTPRequestHandler):
             b = _auth.read_json(self)
             cl = lambda v: [str(c) for c in (v if isinstance(v, list) else []) if _CODE.match(str(c))]
             if _closed(_kst()): return _auth.send_json(self, 200, {'closed': True})
+            if b.get('top'): return _auth.send_json(self, 200, rank(cl(b.get('keep'))))
             if b.get('bars'): return _auth.send_json(self, 200, bars(cl(b['bars'])))
             if b.get('judge'):
                 hint = b.get('mk') if isinstance(b.get('mk'), dict) else {}
