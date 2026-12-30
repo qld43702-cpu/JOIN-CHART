@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1798605574 -->
+<!-- BUILD:1798606740 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -1272,7 +1272,7 @@ function paintNxt(){
 document.addEventListener('change',function(e){ if(e.target&&e.target.id==='nxDate') loadNxt(e.target.value); });
 
 // ===== 10분 W (서버 /api/w10 — 관리자 확인을 거친 경로. 아무것도 저장하지 않는다) =====
-// 대상: 받는 시점의 거래대금 상위 100종목(코스피 + 코스닥 합친 순위, 보통주) 가운데 60분봉 판정이 상방인 종목.
+// 대상: 받는 시점의 거래대금 상위 100종목(코스피 + 코스닥 합친 순위, 보통주) 전부. 이 메뉴는 LS 를 부르지 않는다.
 // 10분봉: 네이버 10분봉(서버가 한 번에 받는다), 오늘 정규장의 완성된 봉만(그 종목에 다음 봉이 보이고 끝난 지 2분이 지난 봉). 덜 찬 봉은 쓰지 않는다 — 1분 뒤 다시 받을 때 잡힌다.
 // W: 종가의 2봉 평균선으로 일봉의 "W자 저점 높아짐"과 같은 방법(끝값에서 되돌림 % 이상 돌아서야 꺾임) — 가장 최근 두 골 가운데 뒤의 골이 더 높다.
 //    전날 봉은 쓰지 않는다(평균선은 그날 둘째 봉부터, 첫 자리의 꺾임은 일봉과 같이 세지 않는다).
@@ -1280,14 +1280,12 @@ document.addEventListener('change',function(e){ if(e.target&&e.target.id==='nxDa
 // 완성: 고점 봉 다음 세 봉이 내리 하락(그 봉의 종가 < 바로 앞 봉의 종가). 셋째 하락 봉이 끝난 시각이 완성 시각.
 //    봉마다 "그 봉까지의 봉만으로" 따진다(뒤에 온 봉을 미리 보지 않는다). 한 종목에서 하루에 여러 번 완성되면 줄을 따로 둔다.
 // 한 번 잡힌 완성은 이 화면이 떠 있는 동안 남겨 둔다(그 종목이 뒤에 상위 100 에서 빠져도). 되돌림 값을 바꾸면 처음부터 다시 센다.
-// 60분 판정: 완성된 종목만 서버에 청해 받는다(회원용 웹 단기 탭과 같은 봉 · 같은 함수). 그 종목에 새 완성이 생기고 시(時)가 바뀌었으면 다시 받는다.
 // 갱신: 이 메뉴가 떠 있고 정규장 시간일 때 1분마다 한 번.
-var W10_PCT0=0.5, W10_JCH=6, W10_NEW=10;
-var W10={top:[],px:{},bars:{},jd:{},meet:{},ev:{},closed:false,busy:false,jbusy:false,win:-1,pct:W10_PCT0,at:'',loaded:false};
+var W10_PCT0=0.5, W10_NEW=10;
+var W10={top:[],px:{},bars:{},meet:{},ev:{},closed:false,busy:false,win:-1,pct:W10_PCT0,at:'',loaded:false};
 function w10On(){ var p=document.getElementById('page-w10'); return !!(p&&p.classList.contains('on')); }
 function w10Hours(){ var k=mtKst(), wd=k.getUTCDay(), hm=k.getUTCHours()*100+k.getUTCMinutes(); return wd>=1&&wd<=5&&hm>=(MT_OPEN[mtYmd(k)]||900)&&hm<=1530; }
 function w10Win(){ return Math.floor(Date.now()/60000); }
-function w10Hk(){ var k=mtKst(); return mtYmd(k)+('0'+k.getUTCHours()).slice(-2); }
 function w10Hm(t){ t=String(t||''); return t.length>=4?t.slice(0,2)+':'+t.slice(2,4):'—'; }
 // meet.py 의 w_zig 와 같은 계산: m[s..e] 의 꺾임들 [[자리,'P' 봉우리|'T' 골]]
 function w10Zig(m,s,e,k){
@@ -1334,22 +1332,22 @@ function paintW10(){
   var all=w10List(), stocks={}, cur={}, k=mtKst(), nowM=k.getUTCHours()*60+k.getUTCMinutes();
   all.forEach(function(r){ stocks[r.code]=1; });
   W10.top.forEach(function(x){ cur[x.code]=x; });
-  var list=all.filter(function(r){ var j=W10.jd[r.code]; return j&&j.j==='up'; });
+  var list=all.slice();
   list.sort(function(p,q){ return (p.v.done<q.v.done?1:(p.v.done>q.v.done?-1:0))||(p.name<q.name?-1:1); });
   var n0=function(v){ return v==null?'—':Number(v).toLocaleString('ko-KR',{maximumFractionDigits:0}); };
   var pct=function(v){ return v==null?'—':'<span class="'+(v>0?'mt-up':(v<0?'mt-dn':''))+'">'+(v>0?'+':'')+Number(v).toFixed(2)+'</span>'; };
-  var h='<div class="card"><div class="card-title">거래대금 상위 100종목 가운데 60분 상방이고, 오늘 10분봉이 W자를 그린 뒤 고점 봉 다음 세 봉이 내리 하락한 종목</div></div>'
+  var h='<div class="card"><div class="card-title">거래대금 상위 100종목 가운데 오늘 10분봉이 W자를 그린 뒤 고점 봉 다음 세 봉이 내리 하락한 종목</div></div>'
     +'<div class="mt-live" id="w10Live">'+(W10.loaded?'<b>'+esc(W10.at)+'</b> 기준':'')+'</div>'
     +'<div class="mt-bar"><label>꺾임 되돌림 %<input type="number" id="w10Pct" min="0.1" max="10" step="0.1" value="'+esc(W10.pct)+'"></label>'
-    +'<span>완성 <b>'+all.length+'</b>건 · <b>'+Object.keys(stocks).length+'</b>종목</span><span>그 가운데 60분 상방 <b>'+list.length+'</b>건</span></div>';
+    +'<span>완성 <b>'+all.length+'</b>건 · <b>'+Object.keys(stocks).length+'</b>종목</span></div>';
   if(!W10.loaded){ box.innerHTML=h+'<div class="card"><div class="mempty">'+(w10Hours()?'받는 중':'정규장 시간에만 받는다')+'</div></div>'; return; }
   if(!list.length){ box.innerHTML=h+'<div class="card"><div class="mempty">해당하는 종목 없음</div></div>'; return; }
-  var W=[9,19,4,13,9,9,9,9,10,9];
+  var W=[9,23,4,16,9,9,9,9,12];
   var heads=[['완성\n시각','고점 봉 다음 셋째 하락 봉이 끝난 시각'],['종목'],['시장','','mt-c'],['고점 봉','둘째 골 뒤에 2봉 평균선이 가장 높았던 봉 — 봉이 끝난 시각 · 그 봉의 종가','mt-g'],
     ['완성 봉\n종가','셋째 하락 봉의 종가','mt-r'],['고점에서\n%','완성 봉 종가 ÷ 고점 봉 종가 − 1','mt-r'],['현재가','받은 시각의 값','mt-r mt-g'],['완성 뒤\n%','현재가 ÷ 완성 봉 종가 − 1','mt-r'],
-    ['60분\n판정','회원용 웹 단기 탭과 같은 판정 — 괄호는 계산한 시각','mt-c mt-g'],['거래대금\n순위','지금의 거래대금 순위(코스피 + 코스닥, 보통주)','mt-r']];
+    ['거래대금\n순위','지금의 거래대금 순위(코스피 + 코스닥, 보통주)','mt-r']];
   var body=list.map(function(r){
-    var v=r.v, x=cur[r.code]||W10.px[r.code]||{}, j=W10.jd[r.code];
+    var v=r.v, x=cur[r.code]||W10.px[r.code]||{};
     var dm=parseInt(v.done.slice(0,2),10)*60+parseInt(v.done.slice(2),10), fresh=nowM-dm>=0&&nowM-dm<W10_NEW;
     return '<tr'+(fresh?' class="w10-now"':'')+'><td class="mt-b">'+esc(w10Hm(v.done))+(fresh?' <span class="mt-buy">방금</span>':'')+'</td>'
       +'<td class="mt-wrap"><span class="mt-name" data-code="'+esc(r.code)+'" data-tf="60" style="color:#185fa5;text-decoration:underline;cursor:pointer">'+esc(r.name)+'</span>'
@@ -1358,7 +1356,6 @@ function paintW10(){
       +'<td class="mt-g" title="두 골 '+esc(w10Hm(v.t1))+' · '+esc(w10Hm(v.t2))+'">'+esc(w10Hm(v.ht))+' <span class="mt-sub">·</span> '+n0(v.hc)+'</td>'
       +'<td class="mt-r">'+n0(v.dc)+'</td><td class="mt-r mt-b">'+pct((v.dc/v.hc-1)*100)+'</td>'
       +'<td class="mt-r mt-b mt-g">'+n0(x.p)+'</td><td class="mt-r mt-b">'+pct(x.p?(x.p/v.dc-1)*100:null)+'</td>'
-      +'<td class="mt-c mt-g"><span class="mt-up">상방</span> <span class="mt-num">('+esc(String(j.at||'').slice(0,5))+')</span></td>'
       +'<td class="mt-r">'+(x.rank==null?'—':esc(x.rank))+'</td></tr>';
   }).join('');
   h+='<div class="mt-box"><table><colgroup>'+W.map(function(w){ return '<col style="width:'+w+'%">'; }).join('')+'</colgroup><thead><tr>'
@@ -1367,22 +1364,6 @@ function paintW10(){
   if(window.fitTables) fitTables();
 }
 function w10Post(o){ return jcApi('/api/w10',{method:'POST',body:JSON.stringify(o)}).catch(function(){ return null; }); }
-// 완성된 종목 가운데 판정이 없는 것, 또는 판정을 받은 뒤 새 완성이 생기고 시(時)가 바뀐 것만 받는다
-async function w10Judge(){
-  if(W10.jbusy) return; W10.jbusy=true;
-  try{
-    for(var miss=0;miss<3;){
-      var hk=w10Hk(), last=w10Last(), need=[], mk={};
-      w10List().forEach(function(r){ var j=W10.jd[r.code]; if(mk[r.code]) return; if(!j||(last[r.code]>j.d&&j.h!==hk)){ need.push(r.code); mk[r.code]=r.mk; } });
-      if(!need.length) break;
-      var j=await w10Post({judge:need.slice(0,W10_JCH),mk:mk}), got=0;
-      if(j&&j.judge) for(var c in j.judge){ W10.jd[c]={j:j.judge[c],h:hk,at:j.at,d:last[c]}; got++; }
-      if(j&&j.closed) break;
-      if(!got) miss++;
-      paintW10();
-    }
-  }finally{ W10.jbusy=false; }
-}
 async function w10Run(){
   if(W10.busy) return; W10.busy=true; W10.win=w10Win();
   try{
@@ -1392,8 +1373,7 @@ async function w10Run(){
     if(!b||!b.bars) return;
     W10.closed=false; W10.top=top; W10.px=r.px||{}; W10.bars=b.bars; W10.at=b.at||r.at; W10.loaded=true;
     W10.meet={}; (r.meet||[]).forEach(function(c){ W10.meet[c]=1; });
-    w10Scan(); paintW10();
-    await w10Judge();
+    w10Scan();
   }catch(e){}
   finally{ W10.busy=false; paintW10(); }
 }
@@ -1408,7 +1388,7 @@ document.addEventListener('change',function(e){
   if(!e.target||e.target.id!=='w10Pct') return;
   var v=parseFloat(e.target.value);
   if(!(v>=0.1&&v<=10)){ e.target.value=W10.pct; return; }
-  W10.pct=v; W10.ev={}; w10Scan(); paintW10(); if(W10.loaded&&!W10.busy&&w10Hours()) w10Judge();
+  W10.pct=v; W10.ev={}; w10Scan(); paintW10();
 });
 
 // ===== 쌍끌이 (서버 /api/admin?view=twin — twin.py 가 평일 밤 녹색선 만남 뒤에 쌓은 것을 읽기만 한다. 메뉴를 열 때 새로 받지 않는다) =====

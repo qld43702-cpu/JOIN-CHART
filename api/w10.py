@@ -4,23 +4,17 @@
 #                                       정규장 시간(한국 평일, 늦게 여는 날 표를 따른다)이 아니면 closed 만 돌려준다.
 #  POST /api/w10 {top:1, keep:[종목코드…]} → GET 과 같고, keep 의 종목이 상위에서 빠졌으면 그 현재가를 px 에 같이 돌려준다
 #  POST /api/w10 {bars:[종목코드…]}    → 종목마다 오늘 정규장의 완성된 10분봉 [[봉이 끝난 시각 HHMM, 종가]…] — 네이버 10분봉(안 되면 네이버 1분봉을 묶는다), 한 번에 TOPN 종목
-#  POST /api/w10 {judge:[종목코드…]}   → 종목마다 60분봉 판정('up' 상방 · 'dn' 하방 · 'flat' 중립 · 계산이 없으면 null)
-#                                       회원용 웹 단기 탭과 같은 봉 · 같은 함수(analyze.py 의 get_60m_kr · build_drawings · resolve_risk · build_projection),
-#                                       판정은 chart-core.js 의 judgeDir 을 옮긴 것(meet.py 의 judge 와 같은 계산).
-#  판정만 LS t8412 를 쓴다 — 회원용 웹 단기 탭과 같은 TR 이라 한도(초당 1건)를 나눠 쓴다. 한 번의 요청은 BUDGET 초까지만 받고, 못 받은 종목은 빼고 돌려준다.
+#  LS 는 부르지 않는다(네이버만).
 #  W 계산은 화면(admin.html)에서 한다 — 되돌림 크기를 화면에서 바꿀 수 있게.
 # ============================================================
-import os, sys, re, json, math, time, collections, urllib.request
+import os, sys, re, json, time, collections, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from http.server import BaseHTTPRequestHandler
 from concurrent.futures import ThreadPoolExecutor
 import _auth
-import analyze as A
 import admin as AD
 
 TOPN = 100          # 거래대금 상위 종목 수
-BUDGET = 45         # 한 요청에서 LS 를 부르는 시간(초)
-MAX_JUDGE = 8       # 한 요청에 받는 판정 종목 수
 T_OPEN = '0900'; T_CLOSE = '1530'
 _CODE = re.compile(r'^[0-9A-Z]{6}$')
 _MEET = {}          # 날짜 → 녹색선 만남 그 날짜 목록의 종목코드 (이 서버가 살아 있는 동안만)
@@ -92,7 +86,7 @@ def rank(keep=()):
     except Exception: pass
     return out
 
-# ───── 10분봉: 네이버 (LS 를 쓰지 않는다 — 회원용 웹과 한도를 나눠 쓰지 않게) ─────
+# ───── 10분봉: 네이버 ─────
 NV = 'https://api.stock.naver.com/chart/domestic/item/%s/%s'
 SETTLE = 120        # 봉이 끝나고 이 초가 지나야(그리고 다음 봉이 보여야) 완성된 봉으로 친다
 
@@ -163,79 +157,6 @@ def bars(codes):
         out[c] = [[e, v] for e, v in ends[:-1] if int(e[:2]) * 3600 + int(e[2:]) * 60 + SETTLE <= now]     # 마지막 봉은 뒤에 봉이 없으므로 뺀다
     return {'at': n.strftime("%H:%M:%S"), 'bars': out, 'src': src}
 
-# ───── chart-core.js 의 판정(buildSeq · waveShows · judgeDir) — meet.py 의 _seq · _wave · judge 와 같은 계산 ─────
-def _seq(pj, draws, up):
-    cur = pj.get('cur') or 0
-    start = pj.get('recent_pivot_price') or pj.get('anchor_price') or cur
-    ceil_ = pj.get('up_target') or cur * 1.1; floor_ = pj.get('dn_target') or cur * 0.8
-    lv = [v for v in (pj.get('sr_levels') or []) if v > 0] + [x['yc'] for x in (draws or []) if x.get('yc', 0) > 0]
-    lv.sort(); clean = []
-    for v in lv:
-        if not clean or abs(v - clean[-1]) > cur * 0.015: clean.append(v)
-    seq = [start]
-    if up:
-        lst = [v for v in clean if v > start * 1.005 and v <= ceil_ * 1.001]
-        if not lst: lst = [ceil_]
-        if lst[-1] < ceil_ * 0.97: lst.append(ceil_)
-    else:
-        lst = [v for v in clean if v < start * 0.995 and v >= floor_ * 0.999][::-1]
-        if not lst: lst = [floor_]
-        if lst[-1] > floor_ * 1.03: lst.append(floor_)
-    prev = start
-    for i, v in enumerate(lst):
-        seq.append(v)
-        if i < len(lst) - 1: seq.append(prev + (v - prev) * 0.45)
-        prev = v
-    return seq, start
-
-def _wave(pj, draws, up):
-    seq, start = _seq(pj, draws, up)
-    if len(seq) < 2: return False
-    front = seq[:min(max(3, math.ceil(len(seq) * 0.6)), len(seq))]
-    if len(front) < 2: return False
-    if up:
-        reach = max(front)
-        if reach <= start * 1.015: return False
-    else:
-        reach = min(front)
-        if reach >= start * 0.985: return False
-    turns = sum(1 for i in range(2, len(front)) if (front[i - 1] - front[i - 2]) * (front[i] - front[i - 1]) < 0)
-    return turns >= 1 or (len(front) >= 4 and abs(reach - start) / (start or 1) >= 0.04)
-
-def _judge(pj, draws):
-    if not pj or (pj.get('cur') or 0) <= 0: return 'flat'
-    u = _wave(pj, draws, True); d = _wave(pj, draws, False)
-    return 'up' if (u and not d) else ('dn' if (d and not u) else 'flat')
-
-def judge_one(tk, code, mk):
-    """회원용 웹 단기 탭(analyze.py handler 의 tt)과 같은 차례: 60분봉 → 오늘 현재가 씌우기 → 작도 → 위험선 → 미래 → 판정"""
-    h1 = A.get_60m_kr(tk, code)
-    if not h1 or len(h1) < 15: return None
-    tb = A.get_today_bar_ls(tk, code); today = A._now_kst().strftime("%Y%m%d")
-    if tb and h1[-1].get('d', '') == today: h1[-1]['c'] = tb['c']
-    tt = A.build_drawings(h1, kr=True)
-    if 'draws' not in tt or not tt.get('chart'): return None
-    A.resolve_risk(tt, None)
-    sr = []
-    for d in tt.get('draws', []):
-        if d.get('yc') and d['yc'] > 0: sr.append(round(d['yc']))
-    for k in tt.get('risks', []):
-        if k.get('yc') and k['yc'] > 0: sr.append(round(k['yc']))
-    risk = tt['risks'][0]['yc'] if tt.get('risks') else None
-    pj = A.build_projection(tt['chart'], tt['draws'], risk, fut=39, market=mk, period='week', all_risks=tt.get('all_risks'))
-    if not pj: return None
-    pj['sr_levels'] = sorted(set(sr))
-    return _judge(pj, tt.get('draws'))
-
-def judges(codes, hint):
-    t0 = time.time(); tk = A.token(); out = {}; st = A._load_stocks()
-    for c in codes[:MAX_JUDGE]:
-        if time.time() - t0 > BUDGET - 10: break
-        mk = (st.get(c) or {}).get('market') or ('코스닥' if hint.get(c) == 'D' else '코스피')
-        try: out[c] = judge_one(tk, c, mk)
-        except Exception: continue
-    return {'at': _kst().strftime("%H:%M:%S"), 'judge': out}
-
 class handler(BaseHTTPRequestHandler):
     def _ok(self):
         try: return AD.is_admin(self.headers)
@@ -254,9 +175,6 @@ class handler(BaseHTTPRequestHandler):
             if _closed(_kst()): return _auth.send_json(self, 200, {'closed': True})
             if b.get('top'): return _auth.send_json(self, 200, rank(cl(b.get('keep'))))
             if b.get('bars'): return _auth.send_json(self, 200, bars(cl(b['bars'])))
-            if b.get('judge'):
-                hint = b.get('mk') if isinstance(b.get('mk'), dict) else {}
-                return _auth.send_json(self, 200, judges(cl(b['judge']), hint))
             return _auth.send_json(self, 400, {'error': 'action'})
         except Exception:
             return _auth.send_json(self, 500, {'error': 'server'})
