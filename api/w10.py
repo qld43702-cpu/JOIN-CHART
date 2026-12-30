@@ -2,12 +2,11 @@
 #  10분 W — 관리자(users/{uid}.role == "admin") 전용. 아무것도 저장하지 않는다.
 #  GET  /api/w10                      → 지금의 거래대금 상위 TOPN 종목(코스피 + 코스닥 합친 순위, 보통주) — 네이버 시가총액 목록
 #                                       정규장 시간(한국 평일, 늦게 여는 날 표를 따른다)이 아니면 closed 만 돌려준다.
-#  POST /api/w10 {bars:[종목코드…]}    → 종목마다 오늘 정규장의 끝난 10분봉 [[봉이 끝난 시각 HHMM, 종가]…] — LS t8412 (주기 10분, 종목당 1번)
+#  POST /api/w10 {bars:[종목코드…]}    → 종목마다 오늘 정규장의 끝난 10분봉 [[봉이 끝난 시각 HHMM, 종가]…] — 네이버 10분봉(안 되면 네이버 1분봉을 묶는다), 한 번에 TOPN 종목
 #  POST /api/w10 {judge:[종목코드…]}   → 종목마다 60분봉 판정('up' 상방 · 'dn' 하방 · 'flat' 중립 · 계산이 없으면 null)
 #                                       회원용 웹 단기 탭과 같은 봉 · 같은 함수(analyze.py 의 get_60m_kr · build_drawings · resolve_risk · build_projection),
 #                                       판정은 chart-core.js 의 judgeDir 을 옮긴 것(meet.py 의 judge 와 같은 계산).
-#  LS t8412 는 회원용 웹 단기 탭과 같은 TR 이라 한도(초당 1건)를 나눠 쓴다. analyze.py 의 _ls_chart 그대로(1.1초 간격 · 한도 오류면 다시).
-#  한 번의 요청은 BUDGET 초까지만 받고, 못 받은 종목은 빼고 돌려준다(화면이 빠진 종목을 다시 청한다).
+#  판정만 LS t8412 를 쓴다 — 회원용 웹 단기 탭과 같은 TR 이라 한도(초당 1건)를 나눠 쓴다. 한 번의 요청은 BUDGET 초까지만 받고, 못 받은 종목은 빼고 돌려준다.
 #  W 계산은 화면(admin.html)에서 한다 — 되돌림 크기를 화면에서 바꿀 수 있게.
 # ============================================================
 import os, sys, re, json, math, time, collections, urllib.request
@@ -20,7 +19,6 @@ import admin as AD
 
 TOPN = 100          # 거래대금 상위 종목 수
 BUDGET = 45         # 한 요청에서 LS 를 부르는 시간(초)
-MAX_BARS = 45       # 한 요청에 받는 10분봉 종목 수
 MAX_JUDGE = 8       # 한 요청에 받는 판정 종목 수
 T_OPEN = '0900'; T_CLOSE = '1530'
 _CODE = re.compile(r'^[0-9A-Z]{6}$')
@@ -90,23 +88,79 @@ def rank():
     except Exception: pass
     return out
 
-def bars(codes):
-    """오늘 정규장의 끝난 10분봉. LS 분봉의 시각은 그 봉이 끝나는 시각 — 지금 시각보다 뒤면 아직 만들어지는 봉이라 뺀다"""
-    t0 = time.time(); tk = A.token(); out = {}
-    for c in codes[:MAX_BARS]:
-        if time.time() - t0 > BUDGET: break
+# ───── 10분봉: 네이버 (LS 를 쓰지 않는다 — 회원용 웹과 한도를 나눠 쓰지 않게) ─────
+NV = 'https://api.stock.naver.com/chart/domestic/item/%s/%s'
+SETTLE = 120        # 봉이 끝나고 이 초가 지나면, 다음 봉이 아직 안 보여도 끝난 봉으로 친다
+
+def _nget(code, kind):
+    rq = urllib.request.Request(NV % (code, kind), headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://m.stock.naver.com/'})
+    for a in range(2):
         try:
-            rows = A._ls_chart(tk, 't8412', {'shcode': c, 'ncnt': 10, 'qrycnt': 80, 'nday': '0', 'sdate': '', 'edate': '99999999',
-                                            'cts_date': '', 'cts_time': '', 'comp_yn': 'N'}, 1)
-        except Exception: continue
-        n = _kst(); today = n.strftime("%Y%m%d"); now = n.strftime("%H%M%S"); op = _open_at(n); seen = set(); b = []
-        for x in rows or []:
-            t = str(x.get('time') or '').zfill(6)[:6]
-            if x.get('date') != today or t in seen or not (op + '00' < t <= T_CLOSE + '00') or t > now: continue
-            seen.add(t); b.append([t[:4], float(x['close'])])
-        b.sort(); out[c] = b
-    n = _kst()
-    return {'at': n.strftime("%H:%M:%S"), 'bars': out}
+            with urllib.request.urlopen(rq, timeout=5) as r: return json.loads(r.read().decode('utf-8'))
+        except Exception: pass
+    return None
+
+def _norm(raw, today, op, grid):
+    """네이버 분봉 → 오늘 정규장 봉 [(시작 시각 HHMM, 시가, 고가, 저가, 종가, 거래량)]. 값이 이상하면 None.
+    정규장: 시작 시각이 여는 시각 ~ 15:30 인 봉(15:30 에 시작하는 봉은 종가 단일가 체결). 그 뒤(NXT 가 섞이는 장후) 봉은 버린다."""
+    if not isinstance(raw, list): return None
+    out = []; last = ''
+    for x in raw:
+        try:
+            dt = str(x['localDateTime']); t = dt[8:12]
+            o, h, l, c, v = (float(x['openPrice']), float(x['highPrice']), float(x['lowPrice']), float(x['currentPrice']), float(x.get('accumulatedTradingVolume') or 0))
+        except Exception: return None
+        if dt[:8] != today or not (op <= t <= T_CLOSE): continue
+        if t <= last or (grid and int(t[2:]) % 10) or min(o, h, l, c) <= 0 or l > min(o, c) or h < max(o, c) or v < 0: return None
+        last = t; out.append((t, o, h, l, c, v))
+    return out
+
+def _group(m1):
+    """1분봉을 10분으로 묶는다 (15:30 봉은 그대로 한 봉)"""
+    out = []
+    for t, o, h, l, c, v in m1:
+        k = t[:3] + '0'
+        if out and out[-1][0] == k: p = out[-1]; out[-1] = (k, p[1], max(p[2], h), min(p[3], l), c, p[5] + v)
+        else: out.append((k, o, h, l, c, v))
+    return out
+
+def _gap(b):
+    """봉 사이에 빈 10분이 있는가"""
+    mm = lambda t: int(t[:2]) * 60 + int(t[2:])
+    return any(mm(y[0]) - mm(x[0]) > 10 for x, y in zip(b, b[1:]) if y[0] != T_CLOSE)
+
+def _one(code, today, op):
+    """한 종목의 오늘 10분봉과 받은 길('m10' 네이버 10분봉 · 'm1' 네이버 1분봉을 묶은 것 · None 못 받음).
+    10분봉을 못 받았거나 값이 이상하거나 빈 10분이 있으면 1분봉을 묶는 길로 넘어간다(묶은 쪽에 봉이 더 많을 때만 그것을 쓴다)."""
+    b = _norm(_nget(code, 'minute10'), today, op, True)
+    if b and not _gap(b): return b, 'm10'
+    m = _norm(_nget(code, 'minute'), today, op, False)
+    g = _group(m) if m is not None else None
+    if g is not None and (b is None or len(g) > len(b)): return g, 'm1'
+    return (b, 'm10') if b is not None else (None, None)
+
+def _end(t):
+    if t == T_CLOSE: return t
+    m = int(t[:2]) * 60 + int(t[2:]) + 10
+    return '%02d%02d' % (m // 60, m % 60)
+
+def bars(codes):
+    """오늘 정규장의 끝난 10분봉 [[봉이 끝난 시각 HHMM, 종가]…]. 네이버 봉의 시각은 시작 시각이라 10분을 더해 끝난 시각으로 적는다.
+    네이버는 봉이 끝난 뒤에도 한동안 값이 덜 찬 채로 온다 → 방금 끝난 봉은 그 종목에 다음 봉이 보일 때만(또는 끝나고 SETTLE 초가 지났을 때) 끝난 봉으로 친다.
+    아직 그렇지 못한 종목은 wait 에 적어 돌려준다(화면이 조금 뒤 그 종목만 다시 청한다). 만들어지는 중인 봉은 넣지 않는다."""
+    codes = codes[:TOPN]; n = _kst(); today = n.strftime("%Y%m%d"); op = _open_at(n)
+    with ThreadPoolExecutor(max_workers=8) as ex: got = list(ex.map(lambda c: _one(c, today, op), codes))
+    n = _kst(); base = '%02d%02d' % (n.hour, n.minute // 10 * 10); late = (n.minute % 10) * 60 + n.second >= SETTLE
+    out = {}; wait = []; src = {'m10': 0, 'm1': 0, 'none': 0}
+    for c, (b, how) in zip(codes, got):
+        src[how or 'none'] += 1
+        if b is None: continue
+        ends = [(_end(x[0]), x[4]) for x in b]
+        newer = any(e > base for e, _ in ends) and ends[-1][0] != base        # 방금 끝난 봉 뒤의 봉이 보인다
+        ok = newer or late
+        out[c] = [[e, v] for e, v in ends if e < base or (e == base and ok)]
+        if not ok: wait.append(c)
+    return {'at': n.strftime("%H:%M:%S"), 'base': base, 'bars': out, 'wait': wait, 'src': src}
 
 # ───── chart-core.js 의 판정(buildSeq · waveShows · judgeDir) — meet.py 의 _seq · _wave · judge 와 같은 계산 ─────
 def _seq(pj, draws, up):

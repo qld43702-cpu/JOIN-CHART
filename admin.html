@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<!-- BUILD:1798599386 -->
+<!-- BUILD:1798604714 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOIN CHART — 어드민</title>
@@ -1273,14 +1273,14 @@ document.addEventListener('change',function(e){ if(e.target&&e.target.id==='nxDa
 
 // ===== 10분 W (서버 /api/w10 — 관리자 확인을 거친 경로. 아무것도 저장하지 않는다) =====
 // 대상: 받는 시점의 거래대금 상위 100종목(코스피 + 코스닥 합친 순위, 보통주) 가운데 60분봉 판정이 상방인 종목.
-// 10분봉: LS t8412(주기 10분), 오늘 정규장의 끝난 봉만. 종가의 2봉 평균선으로 일봉의 "W자 저점 높아짐"과 같은 방법(끝값에서 되돌림 % 이상 돌아서야 꺾임):
+// 10분봉: 네이버 10분봉(서버가 한 번에 받는다), 오늘 정규장의 끝난 봉만 — 네이버는 봉이 끝난 뒤 한동안 값이 덜 차 있어, 서버가 덜 찼다고 한 종목(wait)은 조금 뒤 다시 받는다. 종가의 2봉 평균선으로 일봉의 "W자 저점 높아짐"과 같은 방법(끝값에서 되돌림 % 이상 돌아서야 꺾임):
 //   가장 최근 두 골 가운데 뒤의 골이 더 높다. 전날 봉은 쓰지 않는다(평균선은 그날 둘째 봉부터, 첫 자리의 꺾임은 일봉과 같이 세지 않는다).
 //   둘째 골 뒤 평균선이 가장 높은 자리가 봉우리(확인을 기다리지 않는다) → 그 뒤 평균선이 처음 내려간 봉이 꺾인 봉 → 그다음 봉이 1봉째.
 //   평균선이 봉우리를 다시 넘으면 봉우리가 옮겨 가 처음부터 다시 세고, 둘째 골 아래로 내려가면 뺀다.
 // 표시: 2봉째 "다음 봉" · 3봉째 "지금" · 4봉째 · 5봉째 "지남 +1 · +2". 그 뒤는 뺀다.
 // 60분 판정: 표시 단계에 든 종목만 서버에 청해 받고(회원용 웹 단기 탭과 같은 봉 · 같은 함수), 이 화면이 떠 있는 동안 기억해 두었다가 정시가 지나면 다시 받는다.
 // 갱신: 이 메뉴가 떠 있고 정규장 시간일 때, 10분봉이 끝나고 W10_LAG 초 뒤에 한 번.
-var W10_PCT0=0.5, W10_LAG=15000, W10_CH=40, W10_JCH=6;
+var W10_PCT0=0.5, W10_LAG=15000, W10_JCH=6, W10_AGAIN=8000, W10_TRY=25;
 var W10={top:[],bars:{},jd:{},meet:{},closed:false,busy:false,jbusy:false,win:-1,pct:W10_PCT0,note:'',fail:false,lack:0,at:'',loaded:false};
 var W10_STG={2:['next','다음 봉','o'],3:['now','지금',''],4:['p1','지남 +1','g'],5:['p2','지남 +2','g']}, W10_ORD={now:0,next:1,p1:2,p2:3};
 function w10On(){ var p=document.getElementById('page-w10'); return !!(p&&p.classList.contains('on')); }
@@ -1337,10 +1337,10 @@ function w10Live(){
   var el=document.getElementById('w10Live'); if(!el) return;
   var h='';
   if(W10.closed&&w10Hours()) h='오늘은 장이 열리지 않음 — 갱신하지 않음';
-  else if(!w10Hours()) h='정규장 시간이 아님 — 갱신하지 않음'+(W10.loaded?' · 마지막으로 받은 값':'');
+  else if(!w10Hours()) h='정규장 시간이 아님 — 갱신하지 않음'+(W10.loaded?' · 마지막으로 받은 값 ('+esc(W10.at)+')':'');
   else{
     var left=Math.max(0,Math.ceil(((w10Win()+1)*600000+W10_LAG-Date.now())/1000));
-    h=(W10.loaded?'10분봉 <b>'+esc(w10Hm(w10Base()))+'</b> 마감 기준':'아직 받지 않음')+' · 다음 갱신까지 '+Math.floor(left/60)+'분 '+(left%60)+'초';
+    h=(W10.loaded?'10분봉 <b>'+esc(w10Hm(w10Base()))+'</b> 마감 기준 · '+esc(W10.at)+' 에 받음':'아직 받지 않음')+' · 다음 갱신까지 '+Math.floor(left/60)+'분 '+(left%60)+'초';
   }
   if(W10.note) h+=' · '+esc(W10.note);
   if(W10.fail) h+=' · <span class="mt-fail">받기 실패</span>';
@@ -1413,16 +1413,19 @@ async function w10Run(){
     W10.note='순위 받는 중'; w10Live();
     var r=await jcApi('/api/w10'); if(!r||r.error) throw new Error('rank');
     if(r.closed||(r.tday&&r.tday!==r.today)){ W10.closed=true; return; }       // 정규장 시간이 아니거나 휴장일
-    var top=r.top||[], bars={}, need=top.map(function(x){ return x.code; }), miss=0;
-    while(need.length&&miss<3){
-      W10.note='10분봉 받는 중 '+(top.length-need.length)+' / '+top.length; w10Live();
-      var b=await w10Post({bars:need.slice(0,W10_CH)}), got=0;
-      if(b&&b.bars) for(var c in b.bars){ bars[c]=b.bars[c]; got++; }
+    var top=r.top||[], bars={}, need=top.map(function(x){ return x.code; }), miss=0, at=r.at;
+    for(var k=0;need.length&&miss<3&&k<W10_TRY;k++){
+      if(k){ W10.note='네이버 봉이 채워지기를 기다리는 중 (남은 '+need.length+'종목)'; w10Live(); await new Promise(function(ok){ setTimeout(ok,W10_AGAIN); }); }
+      else{ W10.note='10분봉 받는 중'; w10Live(); }
+      var b=await w10Post({bars:need});
       if(b&&b.closed) break;
-      if(!got) miss++;
-      need=need.filter(function(c){ return !(c in bars); });
+      if(!b||!b.bars){ miss++; continue; }
+      for(var c in b.bars) bars[c]=b.bars[c];
+      at=b.at||at;
+      var wt={}; (b.wait||[]).forEach(function(c){ wt[c]=1; });
+      need=need.filter(function(c){ return wt[c]||!(c in bars); });       // 덜 찬 종목과 못 받은 종목만 다시
     }
-    W10.closed=false; W10.top=top; W10.bars=bars; W10.lack=need.length; W10.at=r.at; W10.loaded=true;
+    W10.closed=false; W10.top=top; W10.bars=bars; W10.lack=top.filter(function(x){ return !(x.code in bars); }).length; W10.at=at; W10.loaded=true;
     W10.meet={}; (r.meet||[]).forEach(function(c){ W10.meet[c]=1; });
     W10.note=''; paintW10();
     await w10Judge();
